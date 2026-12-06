@@ -12,7 +12,7 @@
 
 ### Fixed
 - Favicon, Apple touch icon and social/schema logo were the wide 677×369 `icon.png` (squeezed or tiny in browser tabs, and `og:image` claimed 512×512). Now square crops made from the high-resolution source `image/icon.png`: `favicon.ico` (16/32/48), `favicon-48.png`, `icon-192.png`, `apple-touch-icon.png` (opaque, as iOS turns transparency black) and `icon-512.png`. `twitter:card` is now `summary`, since a square logo in a 2:1 large-image card gets cropped.
-- In-app logos (login, signup, forgot/reset password, landing header and footer, public form, blog) used the wide `icon.png` in square boxes, so the mark was tiny (`object-contain`) or squashed. They now use `icon-192.png`, or `apple-touch-icon.png` where the logo is shown as a white tile. `public/icon.png` stays for already-sent emails and cached link previews.
+- In-app logos (login, signup, forgot/reset password, landing header and footer, public form, blog) used the wide `icon.png` in square boxes, so the mark was tiny (`object-contain`) or squashed. They now use `icon-192.png`, or `apple-touch-icon.png` where the logo is shown as a white tile (login, signup, forgot/reset password; login and signup used to put the blue mark on a near-black tile, which was low-contrast). `public/icon.png` stays for already-sent emails and cached link previews.
 - Removed `public/favicon.svg`: unused, and a star on a teal-purple gradient rather than the Boltfy mark.
 - Every campaign's logo was distorted: `icon.png` is 677×369 but was forced to 48×48. Emails now use `email-logo.png`, a square crop of the mark.
 - Changing your sender name/address in Settings now updates previews immediately.
