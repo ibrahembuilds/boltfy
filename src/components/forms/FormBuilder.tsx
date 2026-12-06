@@ -759,7 +759,7 @@ export function FormBuilder({
                       style={{ height: style.logoSize }}
                       className="object-contain"
                       onError={(e) => {
-                        (e.target as HTMLImageElement).src = "/icon.png";
+                        (e.target as HTMLImageElement).src = "/icon-192.png";
                       }}
                     />
                   </div>

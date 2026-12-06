@@ -413,7 +413,7 @@ export default function PublicForm() {
             <div className={`min-h-screen flex flex-col items-center justify-center gap-4 ${isEmbed ? "bg-transparent" : "bg-background"}`}>
                 <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary to-indigo-600 p-0.5 shadow-xl animate-pulse">
                     <div className="w-full h-full bg-slate-900 rounded-[14px] flex items-center justify-center overflow-hidden">
-                        <img src="/icon.png" alt="Boltfy" className="w-10 h-10 object-contain" />
+                        <img src="/icon-192.png" alt="Boltfy" className="w-10 h-10 object-contain" />
                     </div>
                 </div>
                 <div className="flex flex-col items-center gap-1">
@@ -651,7 +651,7 @@ export default function PublicForm() {
                         <Link to="/" className="inline-flex items-center gap-2 group opacity-60 hover:opacity-100 transition-all">
                             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-primary to-indigo-600 p-0.5 shadow-sm group-hover:scale-110 transition-transform">
                                 <div className="w-full h-full bg-slate-900 rounded-[7px] flex items-center justify-center overflow-hidden">
-                                    <img src="/icon.png" alt="Boltfy" className="w-4 h-4 object-contain" />
+                                    <img src="/icon-192.png" alt="Boltfy" className="w-4 h-4 object-contain" />
                                 </div>
                             </div>
                             <span className="text-sm font-medium text-slate-500 group-hover:text-slate-700 transition-colors tracking-tight">
