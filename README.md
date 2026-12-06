@@ -11,12 +11,13 @@
 | **Forms** | Drag-and-drop builder, styling, shareable link (`/f/:slug`) and iframe embed (`?embed=true`). Honeypot + timing check client-side, and a server-side flood limit (60 responses/min/form). |
 | **Responses** | Per-form counts and a live "new response" feed, search, CSV and PDF export. CSV is safe to open in Excel/Sheets (formula injection is neutralised). |
 | **Subscribers** | Search, filter, paginate, add by hand, **import CSV** (with a consent confirmation), export, mark unsubscribed / resubscribe, delete. Newsletter forms add people automatically. |
-| **Campaigns** | Drafts you can edit and resend, **test send to yourself**, `{{first_name}}` merge tags, confirmation before sending, delivery counts and error reporting. Sent in batches from the server. |
+| **Templates** | Block editor (heading, text, image, button, divider, spacer) with drag, keyboard and arrow reordering; edit existing templates; exact preview; **start a campaign from a template**. Links/images are limited to `https`/`mailto`, text is escaped. |
+| **Campaigns** | Write/Preview toggle (the preview runs the same rendering code as the sender), start from a template, merge-tag buttons, drafts you can edit and resend, **test send to yourself**, `{{first_name}}` merge tags, confirmation before sending, delivery counts and error reporting. Sent in batches from the server. |
 | **Unsubscribe** | Per-subscriber secret link and `List-Unsubscribe` header; the unsubscribe happens on a button click (not on page load, so mail scanners can't unsubscribe people). |
 | **Settings** | Real, saved: profile name, sender name, reply-to address, postal address (printed in every campaign footer), and self-service **account deletion**. |
 | **Multi-tenant security** | Row Level Security on every table; the public only ever sees a safe projection of a form; all of this is covered by database tests (see below). |
 
-Not built yet: email templates inside campaigns (the Templates page is separate), open/click tracking, scheduled sends, double opt-in, bounce/complaint handling. See [`IMPROVEMENTS.md`](IMPROVEMENTS.md) for an honest list.
+Not built yet: open/click tracking, scheduled sends, double opt-in, bounce/complaint handling. See [`IMPROVEMENTS.md`](IMPROVEMENTS.md) for an honest list.
 
 > `ai-commerce-agent/` is an unrelated Python prototype that happens to live in this repository. It isn't used by Boltfy.
 
@@ -95,7 +96,7 @@ npm run dev              # http://localhost:8080
 ```bash
 npm run lint
 npx tsc --noEmit -p tsconfig.app.json
-npm test                 # Vitest: CSV, slugs, and the email-building helpers
+npm test                 # Vitest: CSV, slugs, template rendering, and the email-building helpers
 npm run build
 
 # Database: applies every migration to a throw-away Postgres and runs ~60 RLS/RPC assertions.
