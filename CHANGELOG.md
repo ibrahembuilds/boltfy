@@ -11,6 +11,7 @@
 - `src/lib/emailBlocks.ts` (blocks -> email-safe HTML) with 16 unit tests, including a check that the sender recognises its output as HTML.
 
 ### Fixed
+- Favicon, Apple touch icon and social/schema logo were the wide 677×369 `icon.png` (squeezed or tiny in browser tabs, and `og:image` claimed 512×512). Now square crops made from the high-resolution source `image/icon.png`: `favicon.ico` (16/32/48), `favicon-48.png`, `icon-192.png`, `apple-touch-icon.png` (opaque, as iOS turns transparency black) and `icon-512.png`. `twitter:card` is now `summary`, since a square logo in a 2:1 large-image card gets cropped.
 - Every campaign's logo was distorted: `icon.png` is 677×369 but was forced to 48×48. Emails now use `email-logo.png`, a square crop of the mark.
 - Changing your sender name/address in Settings now updates previews immediately.
 
