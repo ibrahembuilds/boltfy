@@ -173,7 +173,7 @@ export default function BlogPost() {
             <footer className="py-12 bg-card border-t border-border">
                 <div className="max-w-7xl mx-auto px-6 text-center">
                     <Link to="/" className="flex items-center gap-2 justify-center mb-6">
-                        <img src="/icon.png" alt="Logo" className="h-6 w-6" />
+                        <img src="/icon-192.png" alt="Logo" className="h-6 w-6" />
                         <span className="font-bold">Boltfy</span>
                     </Link>
                     <p className="text-xs text-muted-foreground underline">Back to Home</p>

@@ -1,12 +1,17 @@
-import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { Layout } from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useToast } from "@/hooks/use-toast";
-import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/contexts/AuthContext";
-import { Plus, FileText, Trash2, Copy, Loader2 } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,15 +22,35 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { format } from "date-fns";
+import { useToast } from "@/hooks/use-toast";
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+import { useAuth } from "@/contexts/AuthContext";
+import { parseBlocks, renderBlocksToHtml } from "@/lib/emailBlocks";
+import { Copy, FileText, MoreHorizontal, Pencil, Plus, Search, Send, Trash2 } from "lucide-react";
+import { formatDistanceToNow } from "date-fns";
 
-interface Template {
-  id: string;
-  name: string;
-  subject: string | null;
-  preview_text: string | null;
-  created_at: string;
-  updated_at: string;
+type Template = Tables<"email_templates">;
+
+/** A scaled-down render of the email body. The HTML is escaped and URL-checked by renderBlocksToHtml. */
+function TemplateThumbnail({ content }: { content: Template["content"] }) {
+  const html = useMemo(() => renderBlocksToHtml(parseBlocks(content)), [content]);
+  return (
+    <div className="relative h-44 overflow-hidden bg-slate-100 dark:bg-slate-900/60" aria-hidden="true">
+      {html ? (
+        <div className="absolute left-1/2 top-4 w-[600px] origin-top -translate-x-1/2 scale-[0.45]">
+          <div
+            className="pointer-events-none rounded-2xl bg-white p-8 text-[16px] leading-[1.7] text-slate-800 shadow"
+            style={{ fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" }}
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        </div>
+      ) : (
+        <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Empty template</div>
+      )}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-slate-100 dark:from-slate-900" />
+    </div>
+  );
 }
 
 export default function Templates() {
@@ -34,179 +59,162 @@ export default function Templates() {
   const { user } = useAuth();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-
+  const [query, setQuery] = useState("");
   const [templateToDelete, setTemplateToDelete] = useState<Template | null>(null);
 
   const fetchTemplates = useCallback(async () => {
     if (!user) return;
-    try {
-      const { data, error } = await supabase
-        .from("email_templates")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      if (error) throw error;
-      setTemplates(data || []);
-    } catch (error) {
+    const { data, error } = await supabase
+      .from("email_templates")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("updated_at", { ascending: false });
+    if (error) {
       console.error("Error fetching templates:", error);
-      toast({
-        title: "Error loading templates",
-        description: "Could not load your templates. Please try again.",
-        variant: "destructive",
-      });
-    } finally {
-      setIsLoading(false);
+      toast({ title: "Error loading templates", description: "Please try again.", variant: "destructive" });
+    } else {
+      setTemplates(data || []);
     }
+    setIsLoading(false);
   }, [user, toast]);
 
   useEffect(() => {
     fetchTemplates();
   }, [fetchTemplates]);
 
-  const handleDelete = async (id: string, name: string) => {
-    try {
-      const { error } = await supabase.from("email_templates").delete().eq("id", id);
-      if (error) throw error;
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return templates;
+    return templates.filter((t) => t.name.toLowerCase().includes(q) || (t.subject ?? "").toLowerCase().includes(q));
+  }, [templates, query]);
 
-      setTemplates((prev) => prev.filter((t) => t.id !== id));
-      toast({
-        title: "Template deleted",
-        description: `"${name}" has been deleted.`,
-      });
-    } catch (error) {
-      console.error("Error deleting template:", error);
-      toast({
-        title: "Error deleting template",
-        description: "Could not delete the template. Please try again.",
-        variant: "destructive",
-      });
+  const handleDelete = async (template: Template) => {
+    const { error } = await supabase.from("email_templates").delete().eq("id", template.id);
+    if (error) {
+      toast({ title: "Could not delete the template", description: "Please try again.", variant: "destructive" });
+      return;
     }
+    setTemplates((prev) => prev.filter((t) => t.id !== template.id));
+    toast({ title: "Template deleted", description: `“${template.name}” was removed.` });
   };
 
   const handleDuplicate = async (template: Template) => {
     if (!user) return;
-
-    try {
-      const { data: original, error: fetchError } = await supabase
-        .from("email_templates")
-        .select("*")
-        .eq("id", template.id)
-        .single();
-
-      if (fetchError) throw fetchError;
-
-      const { error: insertError } = await supabase.from("email_templates").insert({
-        name: `${original.name} (Copy)`,
-        subject: original.subject,
-        content: original.content,
-        preview_text: original.preview_text,
-        user_id: user.id,
-      });
-
-      if (insertError) throw insertError;
-
-      toast({
-        title: "Template duplicated",
-        description: `A copy of "${template.name}" has been created.`,
-      });
-
-      fetchTemplates();
-    } catch (error) {
-      console.error("Error duplicating template:", error);
-      toast({
-        title: "Error duplicating template",
-        description: "Could not duplicate the template. Please try again.",
-        variant: "destructive",
-      });
+    const { error } = await supabase.from("email_templates").insert({
+      name: `${template.name} (copy)`,
+      subject: template.subject,
+      content: template.content,
+      preview_text: template.preview_text,
+      user_id: user.id,
+    });
+    if (error) {
+      toast({ title: "Could not duplicate the template", description: "Please try again.", variant: "destructive" });
+      return;
     }
+    toast({ title: "Template duplicated" });
+    fetchTemplates();
   };
 
   return (
     <Layout>
       <div className="space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 animate-slide-up">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-3xl font-bold text-foreground">Email Templates</h1>
-            <p className="text-muted-foreground mt-1">
-              Create and manage reusable email templates
-            </p>
+            <p className="mt-1 text-muted-foreground">Design an email once, then start any campaign from it.</p>
           </div>
           <Button variant="gradient" className="gap-2" onClick={() => navigate("/templates/new")}>
             <Plus className="h-4 w-4" />
-            Create Template
+            New template
           </Button>
         </div>
 
-        {/* Templates Grid */}
+        {templates.length > 6 && (
+          <div className="relative max-w-sm">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="Search templates"
+              placeholder="Search by name or subject"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="pl-9"
+            />
+          </div>
+        )}
+
         {isLoading ? (
-          <div className="flex items-center justify-center py-16">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton key={i} className="h-64 rounded-xl" />
+            ))}
           </div>
         ) : templates.length === 0 ? (
-          <Card className="animate-fade-in">
-            <CardContent className="flex flex-col items-center justify-center py-16">
-              <div className="rounded-full bg-accent p-4 mb-4">
-                <FileText className="h-8 w-8 text-accent-foreground" />
-              </div>
-              <h3 className="text-lg font-semibold text-foreground mb-2">No templates yet</h3>
-              <p className="text-muted-foreground text-center max-w-sm mb-6">
-                Create your first email template to get started with beautiful, branded emails.
-              </p>
-              <Button variant="gradient" className="gap-2" onClick={() => navigate("/templates/new")}>
-                <Plus className="h-4 w-4" />
-                Create Your First Template
-              </Button>
-            </CardContent>
+          <Card className="flex flex-col items-center justify-center px-6 py-16 text-center">
+            <div className="mb-4 rounded-full bg-accent p-4">
+              <FileText className="h-8 w-8 text-accent-foreground" />
+            </div>
+            <h3 className="mb-2 text-lg font-semibold text-foreground">No templates yet</h3>
+            <p className="mb-6 max-w-sm text-muted-foreground">
+              Build a reusable email with headings, text, images and buttons. You can start any campaign from it.
+            </p>
+            <Button variant="gradient" className="gap-2" onClick={() => navigate("/templates/new")}>
+              <Plus className="h-4 w-4" />
+              Create your first template
+            </Button>
           </Card>
+        ) : visible.length === 0 ? (
+          <p className="py-10 text-center text-muted-foreground">No templates match “{query}”.</p>
         ) : (
-          <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {templates.map((template, index) => (
-              <Card
-                key={template.id}
-                className="group animate-slide-up hover:shadow-lg transition-all duration-300"
-                style={{ animationDelay: `${index * 100}ms` }}
-              >
-                <CardHeader>
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <CardTitle className="line-clamp-1">{template.name}</CardTitle>
-                      <CardDescription className="line-clamp-1 mt-1">
-                        {template.subject || "No subject set"}
-                      </CardDescription>
-                    </div>
-                    <div className="flex gap-1 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Duplicate ${template.name}`}
-                        onClick={() => handleDuplicate(template)}
-                      >
-                        <Copy className="h-4 w-4" />
+          <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+            {visible.map((template) => (
+              <Card key={template.id} className="group overflow-hidden transition-shadow hover:shadow-lg">
+                <Link
+                  to={`/templates/${template.id}`}
+                  className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  aria-label={`Edit ${template.name}`}
+                >
+                  <TemplateThumbnail content={template.content} />
+                </Link>
+                <div className="flex items-start justify-between gap-2 border-t border-border p-4">
+                  <div className="min-w-0">
+                    <Link to={`/templates/${template.id}`} className="block truncate font-semibold text-foreground hover:underline">
+                      {template.name}
+                    </Link>
+                    <p className="truncate text-sm text-muted-foreground">{template.subject || "No default subject"}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Edited {formatDistanceToNow(new Date(template.updated_at), { addSuffix: true })}
+                    </p>
+                  </div>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" className="shrink-0" aria-label={`Actions for ${template.name}`}>
+                        <MoreHorizontal className="h-4 w-4" />
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-destructive hover:text-destructive"
-                        aria-label={`Delete ${template.name}`}
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => navigate(`/campaigns?template=${template.id}`)}>
+                        <Send className="mr-2 h-4 w-4" />
+                        Use in campaign
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => navigate(`/templates/${template.id}`)}>
+                        <Pencil className="mr-2 h-4 w-4" />
+                        Edit
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => handleDuplicate(template)}>
+                        <Copy className="mr-2 h-4 w-4" />
+                        Duplicate
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
                         onClick={() => setTemplateToDelete(template)}
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <div className="h-24 rounded-lg bg-muted mb-4 flex items-center justify-center overflow-hidden">
-                    <div className="text-center text-sm text-muted-foreground p-4">
-                      {template.preview_text || "Email template preview"}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between text-sm text-muted-foreground">
-                    <span>Updated {format(new Date(template.updated_at), "MMM d, yyyy")}</span>
-                  </div>
-                </CardContent>
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Delete
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
               </Card>
             ))}
           </div>
@@ -217,14 +225,16 @@ export default function Templates() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this template?</AlertDialogTitle>
-            <AlertDialogDescription>“{templateToDelete?.name}” will be permanently removed.</AlertDialogDescription>
+            <AlertDialogDescription>
+              “{templateToDelete?.name}” will be permanently removed. Campaigns already made from it keep their content.
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive hover:bg-destructive/90"
               onClick={() => {
-                if (templateToDelete) handleDelete(templateToDelete.id, templateToDelete.name);
+                if (templateToDelete) handleDelete(templateToDelete);
                 setTemplateToDelete(null);
               }}
             >

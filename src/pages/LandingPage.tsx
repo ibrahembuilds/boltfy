@@ -107,7 +107,7 @@ export default function LandingPage() {
                     <Link to="/" className="flex items-center gap-2 group">
                         <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-primary to-indigo-600 p-[1px] shadow-sm group-hover:scale-105 transition-transform duration-300">
                             <div className="w-full h-full bg-card rounded-[10px] flex items-center justify-center overflow-hidden">
-                                <img src="/icon.png" alt="Boltfy Logo" className="w-5 h-5 object-contain" />
+                                <img src="/icon-192.png" alt="Boltfy Logo" className="w-5 h-5 object-contain" />
                             </div>
                         </div>
                         <span className="font-bold text-lg tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-foreground to-foreground/80">Boltfy</span>
@@ -880,7 +880,7 @@ export default function LandingPage() {
                     <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-8 mb-12">
                         <div className="col-span-2 lg:col-span-2">
                             <Link to="/" className="flex items-center gap-2 mb-4">
-                                <img src="/icon.png" alt="Boltfy" className="w-6 h-6 object-contain" />
+                                <img src="/icon-192.png" alt="Boltfy" className="w-6 h-6 object-contain" />
                                 <span className="font-bold text-lg tracking-tight text-foreground">Boltfy</span>
                             </Link>
                             <p className="text-muted-foreground mb-6 max-w-xs font-light">

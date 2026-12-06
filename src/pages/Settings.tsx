@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Layout } from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,7 @@ const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 export default function Settings() {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
 
   const [fullName, setFullName] = useState("");
@@ -92,6 +94,8 @@ export default function Settings() {
     if (error) {
       toast({ title: "Could not save sender settings", description: error.message, variant: "destructive" });
     } else {
+      // Email previews read these through React Query; don't show the old name/address there.
+      queryClient.invalidateQueries({ queryKey: ["user_settings"] });
       toast({ title: "Sender settings saved", description: "They'll be used on your next campaign." });
     }
   };

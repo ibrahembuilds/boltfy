@@ -144,11 +144,11 @@ export default function Signup() {
             <Card className="w-full max-w-md border-border bg-card/80 backdrop-blur-xl shadow-2xl relative z-10">
                 <CardHeader className="text-center space-y-4">
                     <Link to="/" className="mx-auto group">
-                        <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary to-indigo-600 p-0.5 shadow-lg group-hover:scale-110 transition-transform">
-                            <div className="w-full h-full bg-slate-900 rounded-[14px] flex items-center justify-center overflow-hidden">
-                                <img src="/icon.png" alt="Boltfy" className="w-10 h-10 object-contain" />
-                            </div>
-                        </div>
+                        <img
+                            src="/apple-touch-icon.png"
+                            alt="Boltfy"
+                            className="w-16 h-16 rounded-2xl shadow-lg group-hover:scale-110 transition-transform"
+                        />
                     </Link>
                     <div>
                         <CardTitle className="text-2xl font-bold text-foreground">

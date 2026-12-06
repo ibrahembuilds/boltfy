@@ -186,6 +186,14 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/templates/:id"
+        element={
+          <ProtectedRoute>
+            <TemplateEditor />
+          </ProtectedRoute>
+        }
+      />
 
 
       {/* 404 */}

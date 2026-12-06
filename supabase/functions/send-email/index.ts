@@ -161,7 +161,7 @@ async function testCampaign(req: Request, admin: Admin, body: Record<string, unk
   const html = renderCampaignHtml({
     bodyHtml: applyMergeTags(contentToHtml(content), { name: settings.sender_name, email: user.email }),
     unsubscribeUrl: `${base}/unsubscribe?token=preview`,
-    logoUrl: `${base}/icon.png`,
+    logoUrl: `${base}/email-logo.png`,
     subject,
     senderName: settings.sender_name,
     postalAddress: settings.postal_address,
@@ -244,7 +244,7 @@ async function sendCampaign(req: Request, admin: Admin, body: Record<string, unk
     const from = buildFrom(settings.sender_name, PLATFORM_FROM);
     const replyTo = settings.reply_to_email || user.email || undefined;
     const bodyTemplate = contentToHtml(content);
-    const logoUrl = `${base}/icon.png`;
+    const logoUrl = `${base}/email-logo.png`; // square crop of the mark; icon.png is 677x369 and was squashed to 48x48
 
     const emails: OutgoingEmail[] = recipients.map((r) => {
       const unsubscribeUrl = buildUnsubscribeUrl(base, r.unsubscribe_token);

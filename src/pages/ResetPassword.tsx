@@ -123,7 +123,7 @@ export default function ResetPassword() {
             <Card className="w-full max-w-md relative z-10 border-border/50 shadow-2xl backdrop-blur-sm bg-card/95">
                 <CardHeader className="text-center space-y-4">
                     <Link to="/" className="mx-auto">
-                        <img src="/icon.png" alt="Boltfy" className="w-16 h-16 rounded-2xl shadow-lg" />
+                        <img src="/apple-touch-icon.png" alt="Boltfy" className="w-16 h-16 rounded-2xl shadow-lg" />
                     </Link>
                     <div>
                         <CardTitle className="text-2xl font-bold">
