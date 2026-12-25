@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   applyMergeTags,
+  applySubjectMergeTags,
   buildFrom,
   buildUnsubscribeUrl,
-  chunk,
   contentToHtml,
   describeResendError,
   escapeHtml,
@@ -11,11 +11,13 @@ import {
   isValidEmail,
   looksLikeHtml,
   renderCampaignHtml,
+  renderConfirmationHtml,
   renderFormNotificationHtml,
   retryDelayMs,
   sanitizeDisplayName,
   submissionRows,
   textToHtml,
+  toSubjectLine,
 } from "./email";
 
 describe("escapeHtml", () => {
@@ -38,25 +40,14 @@ describe("isValidEmail", () => {
   it.each(["", "plain", "a@b", "a b@example.com", "a@@example.com", "a@example.c", 5, null])("rejects %s", (v) => {
     expect(isValidEmail(v)).toBe(false);
   });
+  it.each(["o'brien@example.com", "x@example.xn--p1ai"])("accepts %s, which the old check refused", (v) => {
+    expect(isValidEmail(v)).toBe(true);
+  });
+  it.each(["a..b@example.com", ".a@example.com", "a@-example.com", "a@example..com"])("rejects %s, which the provider refuses", (v) => {
+    expect(isValidEmail(v)).toBe(false);
+  });
   it("rejects overlong addresses", () => {
     expect(isValidEmail(`${"a".repeat(250)}@example.com`)).toBe(false);
-  });
-});
-
-describe("chunk", () => {
-  it("splits into batches and keeps the remainder", () => {
-    expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
-  });
-  it("handles empty input", () => {
-    expect(chunk([], 100)).toEqual([]);
-  });
-  it("rejects a bad size instead of looping forever", () => {
-    expect(() => chunk([1], 0)).toThrow();
-    expect(() => chunk([1], 1.5)).toThrow();
-  });
-  it("makes 100-sized batches for a 250 person list", () => {
-    const sizes = chunk(Array.from({ length: 250 }, (_, i) => i), 100).map((b) => b.length);
-    expect(sizes).toEqual([100, 100, 50]);
   });
 });
 
@@ -123,6 +114,26 @@ describe("applyMergeTags", () => {
   });
   it("leaves unknown tags alone", () => {
     expect(applyMergeTags("{{other}}", { name: "A", email: "a@b.co" })).toBe("{{other}}");
+  });
+});
+
+describe("subject lines", () => {
+  it("fills merge tags as plain text", () => {
+    expect(applySubjectMergeTags("Hi {{ first_name }}, R&D news", { name: "Tom & Ann", email: "t@x.co" })).toBe("Hi Tom, R&D news");
+    expect(applySubjectMergeTags("Hi {{name}}", { name: null, email: "t@x.co" })).toBe("Hi there");
+  });
+  it("can never add a header line", () => {
+    expect(applySubjectMergeTags("Hi {{name}}", { name: "A\r\nBcc: x@y.z", email: "t@x.co" })).toBe("Hi A Bcc: x@y.z");
+    expect(toSubjectLine("a\u2028b\tc")).toBe("a b c");
+  });
+});
+
+describe("renderConfirmationHtml", () => {
+  it("links to the confirmation page and escapes names", () => {
+    const html = renderConfirmationHtml({ senderName: "<b>X</b>", formName: "f", confirmUrl: "https://a.b/confirm?token=1&x=2", postalAddress: "1 Main\nSt" });
+    expect(html).toContain('href="https://a.b/confirm?token=1&amp;x=2"');
+    expect(html).toContain("&lt;b&gt;X&lt;/b&gt;");
+    expect(html).toContain("1 Main<br>St");
   });
 });
 

@@ -18,18 +18,12 @@ export function escapeHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 }
 
-// Same shape the database enforces (subscribers.valid_email).
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+// Same rule as is_deliverable_email() in the database and src/lib/emailAddress.ts.
+const EMAIL_RE =
+  /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])$/i;
 
 export function isValidEmail(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 254 && EMAIL_RE.test(value);
-}
-
-export function chunk<T>(items: readonly T[], size: number): T[][] {
-  if (!Number.isInteger(size) || size < 1) throw new Error("chunk size must be a positive integer");
-  const out: T[][] = [];
-  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
-  return out;
+  return typeof value === "string" && value.length <= 254 && value.indexOf("@") <= 64 && EMAIL_RE.test(value);
 }
 
 const HTML_TAG_RE = /<\/?(?:p|div|br|h[1-6]|a|img|table|tr|td|ul|ol|li|span|strong|em|b|i|u|center|blockquote|hr|body|html)\b[^>]*>/i;
@@ -69,23 +63,45 @@ export function contentToHtml(content: string): string {
   return looksLikeHtml(content) ? content : textToHtml(content);
 }
 
+interface MergeRecipient {
+  name?: string | null;
+  email: string;
+}
+
+function fillMergeTags(template: string, recipient: MergeRecipient, encode: (value: string) => string): string {
+  const name = (recipient.name ?? "").trim();
+  const first = name.split(/\s+/)[0] ?? "";
+  return template.replace(/\{\{\s*(name|first_name|email)\s*\}\}/gi, (_m, key: string) => {
+    switch (key.toLowerCase()) {
+      case "name":
+        return encode(name || "there");
+      case "first_name":
+        return encode(first || "there");
+      default:
+        return encode(recipient.email);
+    }
+  });
+}
+
 /**
  * Replace {{name}}, {{first_name}} and {{email}} with the recipient's
  * values. Values come from public form submissions, so they are escaped.
  */
-export function applyMergeTags(html: string, recipient: { name?: string | null; email: string }): string {
-  const name = (recipient.name ?? "").trim();
-  const first = name.split(/\s+/)[0] ?? "";
-  return html.replace(/\{\{\s*(name|first_name|email)\s*\}\}/gi, (_m, key: string) => {
-    switch (key.toLowerCase()) {
-      case "name":
-        return escapeHtml(name || "there");
-      case "first_name":
-        return escapeHtml(first || "there");
-      default:
-        return escapeHtml(recipient.email);
-    }
-  });
+export function applyMergeTags(html: string, recipient: MergeRecipient): string {
+  return fillMergeTags(html, recipient, escapeHtml);
+}
+
+/** Subject lines are plain text and always a single line. */
+export function toSubjectLine(text: string): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+/** Merge tags in a subject line: not HTML, so nothing is escaped. */
+export function applySubjectMergeTags(subject: string, recipient: MergeRecipient): string {
+  return toSubjectLine(fillMergeTags(subject, recipient, String));
 }
 
 /**
@@ -170,7 +186,7 @@ export interface NotificationRow {
 }
 
 /** Owner notification for a new form response. Everything visitor-supplied is escaped. */
-export function renderFormNotificationHtml(o: { formName: string; rows: NotificationRow[]; dashboardUrl: string }): string {
+export function renderFormNotificationHtml(o: { formName: string; rows: NotificationRow[]; dashboardUrl: string | null }): string {
   const rows = o.rows
     .map(
       (r) =>
@@ -186,7 +202,7 @@ export function renderFormNotificationHtml(o: { formName: string; rows: Notifica
     <h1 style="color:#1e293b;font-size:22px;margin:0 0 8px;">New response: ${escapeHtml(o.formName)}</h1>
     <p style="color:#475569;margin:0 0 16px;">Someone just submitted your form.</p>
     <div style="background:#f1f5f9;border-radius:8px;padding:16px;">${rows}</div>
-    <p style="margin:24px 0 0;"><a href="${escapeHtml(o.dashboardUrl)}" style="color:#4f46e5;">View all responses</a></p>
+    ${o.dashboardUrl ? `<p style="margin:24px 0 0;"><a href="${escapeHtml(o.dashboardUrl)}" style="color:#4f46e5;">View all responses</a></p>` : ""}
   </div>
 </div>
 </body></html>`;
@@ -209,6 +225,27 @@ export function submissionRows(
     });
   }
   return rows;
+}
+
+/** "You asked to join, please confirm": double opt-in, and coming back after unsubscribing. */
+export function renderConfirmationHtml(o: { senderName?: string | null; formName: string; confirmUrl: string; postalAddress?: string | null }): string {
+  const sender = escapeHtml(o.senderName?.trim() || o.formName);
+  const address = o.postalAddress?.trim()
+    ? `<p style="margin:8px 0 0;">${escapeHtml(o.postalAddress.trim()).replace(/\r?\n/g, "<br>")}</p>`
+    : "";
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Confirm your subscription</title></head>
+<body style="margin:0;padding:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1e293b;">
+<div style="max-width:600px;margin:0 auto;padding:32px 16px;">
+  <div style="background:#ffffff;border-radius:16px;padding:32px;line-height:1.6;font-size:16px;">
+    <h1 style="font-size:22px;margin:0 0 12px;">Confirm your subscription</h1>
+    <p style="margin:0 0 24px;">Somebody, hopefully you, asked for this address to receive emails from ${sender}. Please confirm that you want them.</p>
+    <p style="margin:0 0 24px;"><a href="${escapeHtml(o.confirmUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 24px;border-radius:8px;">Confirm my subscription</a></p>
+    <p style="margin:0;color:#475569;font-size:14px;">If this wasn't you, ignore this email and nothing will happen. The link works for 7 days.</p>
+  </div>
+  <div style="text-align:center;color:#64748b;font-size:12px;line-height:1.6;padding:20px 8px 0;">${address}<p style="margin:8px 0 0;">Sent with Boltfy</p></div>
+</div>
+</body></html>`;
 }
 
 /** Best human-readable message from a Resend error body. */

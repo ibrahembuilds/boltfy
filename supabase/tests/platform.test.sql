@@ -322,11 +322,15 @@ BEGIN
   PERFORM t.throws($q$update public.user_settings set reply_to_email = 'not an email'$q$,
     'check constraint', 'invalid reply-to address is rejected');
 
+  -- only the server moves a campaign out of "draft"
+  PERFORM t.throws($q$insert into public.campaigns(subject,content,status,user_id) values ('Hi','x','sending','aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')$q$,
+    'managed by the server', 'an account cannot create a campaign that is already "sending"');
+  RESET ROLE;
+
   INSERT INTO public.campaigns (subject, content, status, user_id) VALUES ('Hi', 'x', 'sending', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa');
   PERFORM t.ok(EXISTS (SELECT 1 FROM public.campaigns WHERE status = 'sending'), 'campaign can be in the sending state');
   PERFORM t.throws($q$insert into public.campaigns(subject,status,user_id) values ('Hi','bogus','aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')$q$,
     'campaigns_status_check', 'unknown campaign status is rejected');
-  RESET ROLE;
 END $do$;
 
 -- ===================================================

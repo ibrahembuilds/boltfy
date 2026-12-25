@@ -9,7 +9,9 @@
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:db": "bash supabase/tests/run.sh",
+    "test:functions": "node --test supabase/tests/functions/end-to-end.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
