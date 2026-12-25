@@ -7,6 +7,7 @@
  * ("CSV injection"), so such cells are prefixed with an apostrophe, which
  * spreadsheets treat as "this is text".
  */
+import { isEmailAddress } from "@/lib/emailAddress";
 
 const FORMULA_START = /^[=+\-@\t\r]/;
 
@@ -77,9 +78,6 @@ export function parseCsv(input: string): string[][] {
   return rows.filter((r) => r.some((cell) => cell.trim() !== ""));
 }
 
-// Same rule the database enforces (subscribers.valid_email).
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-
 export interface ParsedSubscribers {
   valid: { email: string; name: string }[];
   /** Rows that were skipped because the address is not valid. */
@@ -108,7 +106,7 @@ export function parseSubscriberCsv(text: string): ParsedSubscribers {
   for (const row of hasHeader ? rows.slice(1) : rows) {
     const email = (row[col] ?? "").trim().toLowerCase();
     if (!email) continue;
-    if (!EMAIL_RE.test(email) || email.length > 254) {
+    if (!isEmailAddress(email)) {
       result.invalid.push(email);
       continue;
     }

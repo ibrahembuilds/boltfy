@@ -225,6 +225,24 @@ SET fields = public.answered_fields(f.fields, s.metadata)
 FROM public.custom_forms f
 WHERE f.id = s.form_id AND s.fields IS NULL;
 
+-- Everything somebody answered, as one text. PostgREST treats a function of a
+-- row as a column, so the dashboard can filter on it: before, it searched only
+-- the 1000 newest responses, and only their email address. Runs with the
+-- caller's rights: row level security decides which rows it ever sees.
+CREATE OR REPLACE FUNCTION public.search_text(public.form_submissions)
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$
+  SELECT concat_ws(' ', $1.form_name, (
+    SELECT string_agg(a.value, ' ')
+    FROM jsonb_each_text(CASE WHEN jsonb_typeof($1.metadata) = 'object' THEN $1.metadata ELSE '{}'::jsonb END) AS a
+  ));
+$$;
+REVOKE ALL ON FUNCTION public.search_text(public.form_submissions) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.search_text(public.form_submissions) TO authenticated;
+
 -- An account could store a "response" under somebody else's form and have its
 -- text mailed to that form's owner, past the per-form flood guard.
 DROP POLICY IF EXISTS "Users can insert own submissions" ON public.form_submissions;

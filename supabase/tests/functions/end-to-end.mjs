@@ -67,6 +67,25 @@ before(async () => {
 after(() => s?.stop());
 beforeEach(() => fixtures());
 
+describe("form responses", () => {
+  test("can be searched by what people answered, by the owner only", async () => {
+    await submit(NEWS, { e: "jane@lead.test", n: "Jane 100%" });
+    await submit(NEWS, { e: "omar@lead.test", n: "عمر" });
+    const search = async (term, token = alice) => {
+      const { status, data } = await s.rest(`form_submissions?select=*&search_text=ilike.${encodeURIComponent(`%${term}%`)}`, { token });
+      assert.equal(status, 200, JSON.stringify(data));
+      return data.map((r) => r.metadata.n);
+    };
+    assert.deepEqual(await search("JANE@lead"), ["Jane 100%"]);
+    assert.deepEqual(await search("عمر"), ["عمر"]);
+    assert.deepEqual(await search("0\\%"), ["Jane 100%"], "a typed % is a percent sign, not a wildcard");
+    assert.equal((await search("news")).length, 2, "the name of the form counts too");
+    assert.deepEqual(await search("jane", bob), []);
+    const anonymous = await s.rest("form_submissions?select=*&search_text=ilike.%25jane%25");
+    assert.ok(anonymous.status !== 200 || anonymous.data.length === 0);
+  });
+});
+
 describe("sending a campaign", () => {
   test("reaches every active subscriber once, personally", async () => {
     addSubscribers(250);

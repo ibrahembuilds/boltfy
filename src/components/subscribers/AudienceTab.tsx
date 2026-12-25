@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
-import { Download, Loader2, MailX, MoreHorizontal, Plus, Search, Trash2, Upload, UserCheck, UserX, Users } from "lucide-react";
+import { Download, Loader2, MailX, MoreHorizontal, Plus, Search, Trash2, TriangleAlert, Upload, UserCheck, UserX, Users } from "lucide-react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
@@ -33,19 +33,24 @@ import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { parseSubscriberCsv, toCsv, type ParsedSubscribers } from "@/lib/csv";
+import { isEmailAddress } from "@/lib/emailAddress";
 
 type Subscriber = Pick<Tables<"subscribers">, "id" | "email" | "name" | "status" | "source" | "created_at">;
-type StatusFilter = "all" | "active" | "unsubscribed" | "pending";
+const STATUSES = {
+  active: { label: "Active", style: "bg-success/10 text-success border-success/20" },
+  pending: { label: "Not confirmed yet", style: "bg-warning/10 text-warning border-warning/20" },
+  unsubscribed: { label: "Unsubscribed", style: "bg-muted text-muted-foreground border-border" },
+  bounced: { label: "Bounced", style: "bg-destructive/10 text-destructive border-destructive/20" },
+  complained: { label: "Marked as spam", style: "bg-destructive/10 text-destructive border-destructive/20" },
+} as const;
+type Status = keyof typeof STATUSES;
+type StatusFilter = "all" | Status;
+const STATUS_KEYS = Object.keys(STATUSES) as Status[];
 
 const PAGE_SIZE = 25;
 const IMPORT_CHUNK = 500;
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
-const statusStyles: Record<string, string> = {
-  active: "bg-success/10 text-success border-success/20",
-  unsubscribed: "bg-muted text-muted-foreground border-border",
-  pending: "bg-warning/10 text-warning border-warning/20",
-};
+const people = (n: number) => `${n.toLocaleString()} ${n === 1 ? "person" : "people"}`;
 
 /** PostgREST treats , ( ) as syntax inside .or(); % and * are wildcards. Drop them from user input. */
 const safeSearch = (q: string) => q.replace(/[,()%*\\"]/g, " ").trim();
@@ -56,7 +61,7 @@ export function AudienceTab() {
 
   const [rows, setRows] = useState<Subscriber[]>([]);
   const [total, setTotal] = useState(0);
-  const [counts, setCounts] = useState({ active: 0, unsubscribed: 0, pending: 0 });
+  const [counts, setCounts] = useState<Record<Status, number>>({ active: 0, pending: 0, unsubscribed: 0, bounced: 0, complained: 0 });
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
   const [search, setSearch] = useState("");
@@ -91,8 +96,8 @@ export function AudienceTab() {
     if (!user) return;
     const head = (s: string) =>
       supabase.from("subscribers").select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("status", s);
-    const [a, u, p] = await Promise.all([head("active"), head("unsubscribed"), head("pending")]);
-    setCounts({ active: a.count ?? 0, unsubscribed: u.count ?? 0, pending: p.count ?? 0 });
+    const results = await Promise.all(STATUS_KEYS.map(head));
+    setCounts(Object.fromEntries(STATUS_KEYS.map((s, i) => [s, results[i].count ?? 0])) as Record<Status, number>);
   }, [user]);
 
   const fetchPage = useCallback(async () => {
@@ -136,18 +141,22 @@ export function AudienceTab() {
   const handleAdd = async () => {
     if (!user) return;
     const email = newEmail.trim().toLowerCase();
-    if (!EMAIL_RE.test(email)) {
+    if (!isEmailAddress(email)) {
       toast({ title: "Invalid email", description: "Please enter a valid email address.", variant: "destructive" });
       return;
     }
     setAdding(true);
-    const { error } = await supabase.from("subscribers").insert({
-      email,
-      name: newName.trim() || email.split("@")[0],
-      status: "active",
-      source: "Manual",
-      user_id: user.id,
-    });
+    const { data, error } = await supabase
+      .from("subscribers")
+      .insert({
+        email,
+        name: newName.trim() || email.split("@")[0],
+        status: "active",
+        source: "Manual",
+        user_id: user.id,
+      })
+      .select("status")
+      .single();
     setAdding(false);
 
     if (error) {
@@ -158,7 +167,15 @@ export function AudienceTab() {
       });
       return;
     }
-    toast({ title: "Subscriber added", description: email });
+    if (data.status === "active") {
+      toast({ title: "Subscriber added", description: email });
+    } else {
+      // The database remembers who opted out, also after they were deleted.
+      toast({
+        title: "Added, but they won't get your emails",
+        description: `${email} left this list before (${STATUSES[data.status as Status]?.label.toLowerCase() ?? data.status}). Resubscribe them only if they asked you to.`,
+      });
+    }
     setAddOpen(false);
     setNewEmail("");
     setNewName("");
@@ -185,6 +202,7 @@ export function AudienceTab() {
     if (!user || !parsed || parsed.valid.length === 0) return;
     setImporting(true);
     let added = 0;
+    let optedOut = 0;
     try {
       for (let i = 0; i < parsed.valid.length; i += IMPORT_CHUNK) {
         const chunk = parsed.valid.slice(i, i + IMPORT_CHUNK).map((s) => ({
@@ -199,21 +217,28 @@ export function AudienceTab() {
         const { data, error } = await supabase
           .from("subscribers")
           .upsert(chunk, { onConflict: "user_id,email", ignoreDuplicates: true })
-          .select("id");
+          .select("status");
         if (error) throw error;
         added += data?.length ?? 0;
+        optedOut += data?.filter((s) => s.status !== "active").length ?? 0;
       }
       const skipped = parsed.valid.length - added;
       toast({
-        title: `Imported ${added.toLocaleString()} subscriber${added === 1 ? "" : "s"}`,
-        description: skipped > 0 ? `${skipped.toLocaleString()} were already on your list and were left unchanged.` : undefined,
+        title: `Imported ${people(added - optedOut)}`,
+        description:
+          [
+            skipped > 0 && `${people(skipped)} already on your list, left unchanged.`,
+            optedOut > 0 && `${people(optedOut)} left your list before and won't get your emails.`,
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined,
       });
       closeImport();
     } catch (error) {
       const message = (error as { message?: string })?.message ?? "Please try again.";
       toast({
         title: "Import stopped",
-        description: `${added.toLocaleString()} added before the error: ${message}`,
+        description: `${added.toLocaleString()} added before this happened: ${message}`,
         variant: "destructive",
       });
     } finally {
@@ -229,7 +254,7 @@ export function AudienceTab() {
       toast({ title: "Could not update", description: error.message, variant: "destructive" });
       return;
     }
-    toast({ title: next === "active" ? "Resubscribed" : "Unsubscribed", description: sub.email });
+    toast({ title: next === "active" ? "Active again" : "Unsubscribed", description: sub.email });
     refresh();
   };
 
@@ -284,15 +309,16 @@ export function AudienceTab() {
   };
 
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const totalAll = counts.active + counts.unsubscribed + counts.pending;
+  const totalAll = STATUS_KEYS.reduce((sum, s) => sum + counts[s], 0);
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           { label: "Total", value: totalAll, icon: Users },
           { label: "Active", value: counts.active, icon: UserCheck },
           { label: "Unsubscribed", value: counts.unsubscribed, icon: MailX },
+          { label: "Bounced or marked as spam", value: counts.bounced + counts.complained, icon: TriangleAlert },
         ].map(({ label, value, icon: Icon }) => (
           <Card key={label}>
             <CardContent className="flex items-center justify-between p-5">
@@ -320,14 +346,16 @@ export function AudienceTab() {
                 />
               </div>
               <Select value={status} onValueChange={(v) => setStatus(v as StatusFilter)}>
-                <SelectTrigger className="w-full sm:w-[160px] bg-background" aria-label="Filter by status">
+                <SelectTrigger className="w-full sm:w-[190px] bg-background" aria-label="Filter by status">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All statuses</SelectItem>
-                  <SelectItem value="active">Active</SelectItem>
-                  <SelectItem value="unsubscribed">Unsubscribed</SelectItem>
-                  <SelectItem value="pending">Pending</SelectItem>
+                  {STATUS_KEYS.map((s) => (
+                    <SelectItem key={s} value={s}>
+                      {STATUSES[s].label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -383,8 +411,8 @@ export function AudienceTab() {
                         <TableCell className="font-medium text-foreground">{sub.email}</TableCell>
                         <TableCell className="text-muted-foreground">{sub.name}</TableCell>
                         <TableCell>
-                          <Badge variant="outline" className={`capitalize ${statusStyles[sub.status] ?? ""}`}>
-                            {sub.status}
+                          <Badge variant="outline" className={`whitespace-nowrap ${STATUSES[sub.status as Status]?.style ?? ""}`}>
+                            {STATUSES[sub.status as Status]?.label ?? sub.status}
                           </Badge>
                         </TableCell>
                         <TableCell className="text-muted-foreground">{sub.source ?? "—"}</TableCell>
@@ -405,7 +433,7 @@ export function AudienceTab() {
                                 </DropdownMenuItem>
                               ) : (
                                 <DropdownMenuItem onClick={() => setToResubscribe(sub)}>
-                                  <UserCheck className="mr-2 h-4 w-4" /> Resubscribe
+                                  <UserCheck className="mr-2 h-4 w-4" /> {sub.status === "pending" ? "Confirm for them" : "Resubscribe"}
                                 </DropdownMenuItem>
                               )}
                               <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setToDelete(sub)}>
@@ -521,7 +549,9 @@ export function AudienceTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {toDelete?.email}?</AlertDialogTitle>
             <AlertDialogDescription>
-              They'll be removed from your list. If they sign up again through a form they'll be added as a new subscriber.
+              {toDelete?.status === "active" || toDelete?.status === "pending"
+                ? "They'll be removed from your list. If they sign up again through a form, they're added again."
+                : "They'll be removed from your list. We remember that this address opted out, so importing an old file can't mail them again by mistake."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -537,10 +567,15 @@ export function AudienceTab() {
       <AlertDialog open={!!toResubscribe} onOpenChange={(open) => !open && setToResubscribe(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Resubscribe {toResubscribe?.email}?</AlertDialogTitle>
+            <AlertDialogTitle>
+              {toResubscribe?.status === "pending" ? "Add" : "Resubscribe"} {toResubscribe?.email}?
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              Only do this if this person has asked to receive your emails again. Emailing people who unsubscribed can breach
-              anti-spam law and get your sending blocked.
+              {toResubscribe?.status === "bounced"
+                ? "Mail to this address was returned: it does not exist or refuses you. Only do this if you know it works again. Sending to dead addresses harms delivery to everybody else."
+                : toResubscribe?.status === "pending"
+                  ? "They have not clicked the confirmation link. Only do this if they told you themselves that they want your emails."
+                  : "Only do this if this person has asked to receive your emails again. Emailing people who opted out can breach anti-spam law and get your sending blocked."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -551,7 +586,7 @@ export function AudienceTab() {
                 setToResubscribe(null);
               }}
             >
-              They asked me to
+              {toResubscribe?.status === "bounced" ? "The address works again" : "They asked me to"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

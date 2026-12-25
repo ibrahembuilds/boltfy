@@ -17,36 +17,54 @@ export interface SendResult {
 }
 
 export interface CampaignSendResult extends SendResult {
-    status?: "sent" | "failed";
+    /** "sending": not finished, call again. */
+    status?: "sending" | "sent" | "failed" | "draft" | "scheduled";
+    /** Another call is working on this campaign right now. */
+    busy?: boolean;
+    /** Accepted by the email provider so far. */
     delivered?: number;
     failed?: number;
+    /** Left the list after the campaign started. */
+    skipped?: number;
+    remaining?: number;
     total?: number;
-    timedOut?: boolean;
+}
+
+/** `status` is undefined when there was no answer at all. */
+export class SendError extends Error {
+    constructor(message: string, readonly status?: number) {
+        super(message);
+        this.name = "SendError";
+    }
 }
 
 /** supabase-js hides the response body of non-2xx replies; dig the server's message out. */
-async function messageFromError(error: unknown): Promise<string> {
+async function toSendError(error: unknown): Promise<SendError> {
     const fallback = error instanceof Error ? error.message : "Request failed";
     const context = (error as { context?: unknown } | null)?.context;
     if (context instanceof Response) {
         try {
             const body = await context.clone().json();
-            if (body && typeof body.error === "string") return body.error;
+            if (body && typeof body.error === "string") return new SendError(body.error, context.status);
         } catch {
             /* not JSON */
         }
+        return new SendError(fallback, context.status);
     }
-    return fallback;
+    return new SendError(fallback);
 }
 
 async function invoke<T>(body: Record<string, unknown>): Promise<T> {
     const { data, error } = await supabase.functions.invoke("send-email", { body });
-    if (error) throw new Error(await messageFromError(error));
+    if (error) throw await toSendError(error);
     return data as T;
 }
 
 export const emailService = {
-    /** Send a saved campaign to the signed-in user's active subscribers. */
+    /**
+     * Start or continue a saved campaign. One call works for a limited time;
+     * see sendUntilDone() in campaigns.ts.
+     */
     sendCampaign(campaignId: string): Promise<CampaignSendResult> {
         return invoke<CampaignSendResult>({ action: "send-campaign", campaignId });
     },
@@ -56,7 +74,10 @@ export const emailService = {
         return invoke({ action: "test-campaign", subject, content });
     },
 
-    /** Notify the form owner about a stored submission (at most once per submission). */
+    /**
+     * After a submission: notifies the form owner and, where needed, asks the
+     * visitor to confirm their subscription (each at most once).
+     */
     sendFormNotification(submissionId: string): Promise<SendResult & { skipped?: boolean }> {
         return invoke({ action: "form-notification", submissionId });
     },

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { cleanOptions, defaultFormStyle, FORM_FONTS, formProblems, useFormFonts, type FormField, type FormStyle } from "@/lib/formStyle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -6,102 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Trash2, GripVertical, Plus, Palette, Type, Image, Layout, AlignLeft, AlignCenter, AlignRight, Mail, Settings2 } from "lucide-react";
+import { Trash2, GripVertical, Plus, Palette, Type, Image, Layout, AlignLeft, AlignCenter, AlignRight, Mail, MailCheck, Settings2, TriangleAlert } from "lucide-react";
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { Slider } from "@/components/ui/slider";
-
-export interface FieldCondition {
-  fieldId: string;
-  operator: "equals" | "not_equals" | "contains" | "not_contains" | "is_empty" | "is_not_empty";
-  value: string;
-}
-
-export interface FormField {
-  id: string;
-  type: "text" | "email" | "tel" | "textarea" | "select" | "date" | "number" | "checkbox";
-  label: string;
-  placeholder?: string;
-  required: boolean;
-  options?: string[];
-  condition?: FieldCondition;
-}
-
-export interface FormStyle {
-  // Colors
-  primaryColor: string;
-  backgroundColor: string;
-  textColor: string;
-  buttonTextColor: string;
-  borderColor: string;
-  inputBackground: string;
-
-  // Typography
-  fontFamily: string;
-  titleAlignment: "left" | "center" | "right";
-  labelAlignment: "left" | "center" | "right";
-  titleFontSize: number;
-  labelFontSize: number;
-  inputFontSize: number;
-
-  // Layout
-  borderRadius: number;
-  padding: number;
-  spacing: number;
-
-  // Branding
-  logoUrl: string;
-  logoSize: number;
-  showLogo: boolean;
-
-  // Button
-  buttonText: string;
-  buttonStyle: "solid" | "outline" | "gradient";
-  buttonFontSize: number;
-
-  // Form Type
-  isSubscriberForm: boolean;
-
-  // Background
-  backgroundStyle: "solid" | "gradient" | "pattern";
-  gradientDirection: string;
-  secondaryColor: string;
-}
-
-export const defaultFormStyle: FormStyle = {
-  primaryColor: "#6366f1",
-  backgroundColor: "#ffffff",
-  textColor: "#1e293b",
-  buttonTextColor: "#ffffff",
-  borderColor: "#e2e8f0",
-  inputBackground: "#f8fafc",
-
-  fontFamily: "Inter",
-  titleAlignment: "center",
-  labelAlignment: "left",
-  titleFontSize: 24,
-  labelFontSize: 14,
-  inputFontSize: 16,
-
-  borderRadius: 12,
-  padding: 32,
-  spacing: 20,
-
-  logoUrl: "",
-  logoSize: 60,
-  showLogo: false,
-
-  buttonText: "Submit",
-  buttonStyle: "solid",
-  buttonFontSize: 16,
-
-  isSubscriberForm: false,
-
-  backgroundStyle: "solid",
-  gradientDirection: "to bottom right",
-  secondaryColor: "#8b5cf6",
-};
 
 interface FormBuilderProps {
   fields: FormField[];
@@ -116,23 +26,11 @@ interface FormBuilderProps {
 
 interface SortableFieldProps {
   field: FormField;
-  allFields: FormField[];
   onUpdate: (field: FormField) => void;
   onDelete: () => void;
   isExpanded: boolean;
   onToggleExpand: () => void;
 }
-
-const fontOptions = [
-  { value: "Inter", label: "Inter" },
-  { value: "Roboto", label: "Roboto" },
-  { value: "Poppins", label: "Poppins" },
-  { value: "Montserrat", label: "Montserrat" },
-  { value: "Open Sans", label: "Open Sans" },
-  { value: "Lato", label: "Lato" },
-  { value: "Playfair Display", label: "Playfair Display" },
-  { value: "Georgia", label: "Georgia" },
-];
 
 const fieldTypes = [
   { value: "text", label: "Text", icon: "Aa" },
@@ -145,8 +43,10 @@ const fieldTypes = [
   { value: "checkbox", label: "Checkbox", icon: "☑" },
 ];
 
-function SortableField({ field, allFields, onUpdate, onDelete, isExpanded, onToggleExpand }: SortableFieldProps) {
+function SortableField({ field, onUpdate, onDelete, isExpanded, onToggleExpand }: SortableFieldProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: field.id });
+  // As typed. Cleaning the text on every key press removed the line break that starts the next option.
+  const [optionsText, setOptionsText] = useState(() => (field.options ?? []).join("\n"));
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -160,7 +60,7 @@ function SortableField({ field, allFields, onUpdate, onDelete, isExpanded, onTog
         className="flex items-center gap-3 p-4 cursor-pointer hover:bg-slate-50 transition-colors"
         onClick={onToggleExpand}
       >
-        <button {...attributes} {...listeners} className="cursor-grab text-slate-400 hover:text-slate-600" onClick={(e) => e.stopPropagation()}>
+        <button {...attributes} {...listeners} type="button" aria-label={`Move ${field.label}`} className="cursor-grab text-slate-400 hover:text-slate-600" onClick={(e) => e.stopPropagation()}>
           <GripVertical className="h-5 w-5" />
         </button>
         <div className="flex-1">
@@ -168,7 +68,7 @@ function SortableField({ field, allFields, onUpdate, onDelete, isExpanded, onTog
           <span className="text-xs text-slate-500 ml-2 bg-slate-100 px-2 py-0.5 rounded-full">{field.type}</span>
           {field.required && <span className="text-xs text-red-500 ml-1">*required</span>}
         </div>
-        <Button variant="ghost" size="icon" className="text-red-500 hover:text-red-600 hover:bg-red-50" onClick={(e) => { e.stopPropagation(); onDelete(); }}>
+        <Button variant="ghost" size="icon" aria-label={`Delete ${field.label}`} className="text-red-500 hover:text-red-600 hover:bg-red-50" onClick={(e) => { e.stopPropagation(); onDelete(); }}>
           <Trash2 className="h-4 w-4" />
         </Button>
       </div>
@@ -216,8 +116,12 @@ function SortableField({ field, allFields, onUpdate, onDelete, isExpanded, onTog
               <div className="space-y-2">
                 <Label className="text-sm">Options (one per line)</Label>
                 <textarea
-                  value={(field.options || []).join("\n")}
-                  onChange={(e) => onUpdate({ ...field, options: e.target.value.split("\n").filter(Boolean) })}
+                  value={optionsText}
+                  onChange={(e) => {
+                    setOptionsText(e.target.value);
+                    onUpdate({ ...field, options: cleanOptions(e.target.value.split("\n")) });
+                  }}
+                  aria-label="Options, one per line"
                   className="w-full h-24 px-3 py-2 border rounded-lg bg-white text-sm resize-none"
                   placeholder="Option 1&#10;Option 2&#10;Option 3"
                 />
@@ -272,6 +176,9 @@ export function FormBuilder({
       setLocalActiveFieldId(newId);
     }
   };
+
+  const problems = [...new Set(formProblems(fields, style))];
+  useFormFonts(...FORM_FONTS); // to show each name in its own font
 
   const sensors = useSensors(
     useSensor(PointerSensor),
@@ -333,10 +240,44 @@ export function FormBuilder({
             <Switch
               checked={style.isSubscriberForm}
               onCheckedChange={(checked) => updateStyle({ isSubscriberForm: checked })}
+              aria-label="Subscriber form"
             />
           </div>
+          {style.isSubscriberForm && (
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-brand/20 pt-4">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 shrink-0 rounded-xl bg-brand/10 flex items-center justify-center">
+                  <MailCheck className="h-5 w-5 text-brand" />
+                </div>
+                <div>
+                  <p className="font-medium text-slate-900">Ask people to confirm by email</p>
+                  <p className="text-sm text-slate-500">
+                    They join when they click the link they receive (double opt-in). Keeps mistyped and made-up addresses off your list.
+                  </p>
+                </div>
+              </div>
+              <Switch
+                checked={style.doubleOptIn}
+                onCheckedChange={(checked) => updateStyle({ doubleOptIn: checked })}
+                aria-label="Ask people to confirm by email"
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      {problems.length > 0 && (
+        <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="flex items-center gap-2 font-medium">
+            <TriangleAlert className="h-4 w-4" /> Before you share this form
+          </p>
+          <ul className="mt-1 list-disc space-y-1 pl-6">
+            {problems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <Tabs value={currentTab} onValueChange={handleTabChange} className="w-full">
         <TabsList className="grid grid-cols-3 mb-4">
@@ -373,6 +314,12 @@ export function FormBuilder({
             <Button variant="outline" size="sm" onClick={() => addField("select")} className="gap-1">
               <Plus className="h-3 w-3" /> Dropdown
             </Button>
+            <Button variant="outline" size="sm" onClick={() => addField("date")} className="gap-1">
+              <Plus className="h-3 w-3" /> Date
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => addField("number")} className="gap-1">
+              <Plus className="h-3 w-3" /> Number
+            </Button>
             <Button variant="outline" size="sm" onClick={() => addField("checkbox")} className="gap-1">
               <Plus className="h-3 w-3" /> Checkbox
             </Button>
@@ -402,7 +349,6 @@ export function FormBuilder({
                   <SortableField
                     key={field.id}
                     field={field}
-                    allFields={fields}
                     onUpdate={(updated) => onChange(fields.map((f) => (f.id === updated.id ? updated : f)))}
                     onDelete={() => onChange(fields.filter((f) => f.id !== field.id))}
                     isExpanded={currentActiveFieldId === field.id}
@@ -471,6 +417,23 @@ export function FormBuilder({
                 </div>
               </div>
               <div className="space-y-2">
+                <Label className="text-sm">Input Background</Label>
+                <div className="flex gap-2">
+                  <input
+                    type="color"
+                    aria-label="Input background"
+                    value={style.inputBackground}
+                    onChange={(e) => updateStyle({ inputBackground: e.target.value })}
+                    className="w-12 h-10 rounded-lg border cursor-pointer"
+                  />
+                  <Input
+                    value={style.inputBackground}
+                    onChange={(e) => updateStyle({ inputBackground: e.target.value })}
+                    className="flex-1"
+                  />
+                </div>
+              </div>
+              <div className="space-y-2">
                 <Label className="text-sm">Secondary Color</Label>
                 <div className="flex gap-2">
                   <input
@@ -519,9 +482,9 @@ export function FormBuilder({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {fontOptions.map((font) => (
-                    <SelectItem key={font.value} value={font.value} style={{ fontFamily: font.value }}>
-                      {font.label}
+                  {FORM_FONTS.map((font) => (
+                    <SelectItem key={font} value={font} style={{ fontFamily: `"${font}"` }}>
+                      {font}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -791,6 +754,8 @@ export function FormBuilder({
                 onClick={() => updateStyle({
                   primaryColor: "#6366f1",
                   backgroundColor: "#ffffff",
+                  inputBackground: "#f8fafc",
+                  borderColor: "#e2e8f0",
                   textColor: "#1e293b",
                   backgroundStyle: "solid",
                   borderRadius: 12,
@@ -805,6 +770,8 @@ export function FormBuilder({
                 onClick={() => updateStyle({
                   primaryColor: "#10b981",
                   backgroundColor: "#0f172a",
+                  inputBackground: "#1e293b",
+                  borderColor: "#334155",
                   textColor: "#f8fafc",
                   backgroundStyle: "solid",
                   borderRadius: 8,
@@ -819,6 +786,8 @@ export function FormBuilder({
                 onClick={() => updateStyle({
                   primaryColor: "#ec4899",
                   backgroundColor: "#fdf2f8",
+                  inputBackground: "#ffffff",
+                  borderColor: "#fbcfe8",
                   textColor: "#831843",
                   backgroundStyle: "solid",
                   borderRadius: 20,
@@ -834,6 +803,8 @@ export function FormBuilder({
                   primaryColor: "#6366f1",
                   secondaryColor: "#ec4899",
                   backgroundColor: "#ffffff",
+                  inputBackground: "#f8fafc",
+                  borderColor: "#e2e8f0",
                   textColor: "#1e293b",
                   backgroundStyle: "gradient",
                   borderRadius: 16,

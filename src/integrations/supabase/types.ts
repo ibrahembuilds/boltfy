@@ -182,6 +182,8 @@ export type Database = {
                     metadata: Json | null
                     user_id: string | null
                     notified_at: string | null
+                    /** The questions as they were when this was submitted: [{ id, label, type }] */
+                    fields: Json | null
                     created_at: string
                 }
                 Insert: {
@@ -192,6 +194,7 @@ export type Database = {
                     metadata?: Json | null
                     user_id?: string | null
                     notified_at?: string | null
+                    fields?: Json | null
                     created_at?: string
                 }
                 Update: {
@@ -202,6 +205,7 @@ export type Database = {
                     metadata?: Json | null
                     user_id?: string | null
                     notified_at?: string | null
+                    fields?: Json | null
                     created_at?: string
                 }
                 Relationships: [
@@ -286,6 +290,49 @@ export type Database = {
             [_ in never]: never
         }
         Functions: {
+            submit_form: {
+                Args: {
+                    p_form_id: string
+                    p_metadata: Json
+                    p_subscriber_name?: string | null
+                }
+                /** { submission_id: string, subscription: null | "subscribed" | "confirm" | "invalid_email" } */
+                Returns: Json
+            }
+            confirm_subscription: {
+                Args: { p_token: string }
+                /** { ok: boolean, sender?: string } */
+                Returns: Json
+            }
+            scheduler_ready: {
+                Args: Record<PropertyKey, never>
+                Returns: boolean
+            }
+            schedule_campaign: {
+                Args: { p_campaign_id: string; p_at: string }
+                Returns: undefined
+            }
+            unschedule_campaign: {
+                Args: { p_campaign_id: string }
+                Returns: boolean
+            }
+            get_campaign_stats: {
+                Args: { p_campaign_id?: string | null }
+                Returns: {
+                    campaign_id: string
+                    total: number
+                    sent: number
+                    delivered: number
+                    opened: number
+                    clicked: number
+                    bounced: number
+                    complained: number
+                    failed: number
+                    skipped: number
+                    remaining: number
+                }[]
+            }
+            /** @deprecated use submit_form, which also says what became of the subscription */
             submit_public_form: {
                 Args: {
                     p_form_id: string

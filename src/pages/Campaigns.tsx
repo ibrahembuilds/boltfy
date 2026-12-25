@@ -7,7 +7,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,50 +18,38 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CampaignHistory, type CampaignStats, type CampaignSummary } from "@/components/campaigns/CampaignHistory";
+import { ScheduleDialog } from "@/components/campaigns/ScheduleDialog";
 import { EmailPreview } from "@/components/email/EmailPreview";
+import { Progress } from "@/components/ui/progress";
 import { parseBlocks, renderBlocksToHtml } from "@/lib/emailBlocks";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { emailService } from "@/lib/email";
-import {
-  Send,
-  FileText,
-  Clock,
-  CheckCircle,
-  Mail,
-  Loader2,
-  AlertTriangle,
-  Pencil,
-  Trash2,
-  FlaskConical,
-  RotateCw,
-  LayoutTemplate,
-  Eye,
-  PenLine,
-} from "lucide-react";
+import { sendUntilDone, type SendProgress } from "@/lib/campaigns";
+import { CalendarClock, Clock, Eye, FlaskConical, LayoutTemplate, Loader2, Mail, PenLine, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 
-type Campaign = Tables<"campaigns">;
 type TemplateSummary = Pick<Tables<"email_templates">, "id" | "name" | "subject" | "content" | "updated_at">;
 
 const MERGE_TAGS = ["{{first_name}}", "{{name}}", "{{email}}"] as const;
 
-const statusConfig: Record<string, { icon: typeof FileText; color: string; label: string }> = {
-  draft: { icon: FileText, color: "bg-muted text-muted-foreground", label: "Draft" },
-  scheduled: { icon: Clock, color: "bg-warning/10 text-warning", label: "Scheduled" },
-  sending: { icon: Loader2, color: "bg-primary/10 text-primary", label: "Sending" },
-  sent: { icon: CheckCircle, color: "bg-success/10 text-success", label: "Sent" },
-  failed: { icon: AlertTriangle, color: "bg-destructive/10 text-destructive", label: "Failed" },
-};
+const PAGE = 50;
+const SUMMARY_COLUMNS =
+  "id, subject, template_id, status, recipients_count, failed_count, last_error, sent_at, scheduled_for, created_at";
 
 export default function Campaigns() {
   const { toast } = useToast();
   const { user } = useAuth();
   const [tab, setTab] = useState("compose");
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
+  const [stats, setStats] = useState<Map<string, CampaignStats>>(new Map());
+  const [limit, setLimit] = useState(PAGE);
+  const [hasMore, setHasMore] = useState(false);
+  const [schedulerReady, setSchedulerReady] = useState(false);
   const [activeCount, setActiveCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -83,27 +70,43 @@ export default function Campaigns() {
 
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
-  const [isSending, setIsSending] = useState(false);
+  /** The campaign this tab is sending. */
+  const [active, setActive] = useState<{ id: string; progress: SendProgress | null } | null>(null);
+  const isSending = active !== null;
   const [confirmSend, setConfirmSend] = useState(false);
-  const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [toContinue, setToContinue] = useState<CampaignSummary | null>(null);
+  const [campaignToDelete, setCampaignToDelete] = useState<CampaignSummary | null>(null);
 
   const fetchData = useCallback(async () => {
     if (!user) return;
     try {
-      const [campaignsRes, activeRes] = await Promise.all([
-        supabase.from("campaigns").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
+      const [campaignsRes, activeRes, statsRes, schedulerRes] = await Promise.all([
+        supabase
+          .from("campaigns")
+          .select(SUMMARY_COLUMNS)
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false })
+          .range(0, limit), // one more than shown: is there an older one?
         supabase
           .from("subscribers")
           .select("id", { count: "exact", head: true })
           .eq("user_id", user.id)
           .eq("status", "active"),
+        supabase.rpc("get_campaign_stats"),
+        supabase.rpc("scheduler_ready"),
       ]);
 
       if (campaignsRes.error) throw campaignsRes.error;
       if (activeRes.error) throw activeRes.error;
 
-      setCampaigns(campaignsRes.data || []);
+      const list = campaignsRes.data ?? [];
+      setCampaigns(list.slice(0, limit));
+      setHasMore(list.length > limit);
       setActiveCount(activeRes.count ?? 0);
+      // Extras: the page works without them (server not updated yet).
+      setStats(new Map((statsRes.data ?? []).map((s) => [s.campaign_id, s])));
+      setSchedulerReady(schedulerRes.data === true);
     } catch (error) {
       console.error("Error fetching data:", error);
       toast({
@@ -114,11 +117,26 @@ export default function Campaigns() {
     } finally {
       setIsLoading(false);
     }
-  }, [user, toast]);
+  }, [user, limit, toast]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  // Follow campaigns that something else is sending (cron job, another tab).
+  const waiting = campaigns.some((c) => c.status === "sending" || c.status === "scheduled");
+  useEffect(() => {
+    if (!waiting || isSending) return;
+    const timer = setInterval(fetchData, 15_000);
+    return () => clearInterval(timer);
+  }, [waiting, isSending, fetchData]);
+
+  useEffect(() => {
+    if (!isSending) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [isSending]);
 
   const resetComposer = () => {
     setEditingId(null);
@@ -128,10 +146,15 @@ export default function Campaigns() {
     setView("edit");
   };
 
-  const loadIntoComposer = (campaign: Campaign) => {
-    setEditingId(campaign.id);
+  const loadIntoComposer = async (campaign: CampaignSummary, asCopy: boolean) => {
+    const { data, error } = await supabase.from("campaigns").select("content").eq("id", campaign.id).single();
+    if (error) {
+      toast({ title: "Could not open the campaign", description: error.message, variant: "destructive" });
+      return;
+    }
+    setEditingId(asCopy ? null : campaign.id);
     setSubject(campaign.subject);
-    setContent(campaign.content ?? "");
+    setContent(data.content ?? "");
     setTemplateId(campaign.template_id);
     setView("edit");
     setTab("compose");
@@ -292,50 +315,107 @@ export default function Campaigns() {
     }
   };
 
-  const handleSend = async () => {
-    setConfirmSend(false);
-    if (!validate(true)) return;
-
-    setIsSending(true);
+  /** Send, or go on sending, and tell the owner exactly how it ended. */
+  const runCampaign = async (id: string, fromComposer: boolean) => {
+    setActive({ id, progress: null });
     try {
-      const id = await persistDraft();
-      const result = await emailService.sendCampaign(id);
+      const result = await sendUntilDone(() => emailService.sendCampaign(id), {
+        onProgress: (progress) => {
+          setActive({ id, progress });
+          fetchData();
+        },
+      });
+      const sent = result.delivered ?? 0;
+      const people = (n: number) => `${n.toLocaleString()} ${n === 1 ? "person" : "people"}`;
 
       if (result.dryRun) {
         toast({
-          title: "Nothing was delivered",
+          title: "Nothing was sent",
+          description: "The server has no email provider key (RESEND_API_KEY). Your campaign is still a draft.",
+          variant: "destructive",
+        });
+        return;
+      }
+      if (result.status === "failed" && sent === 0) {
+        toast({ title: "Campaign was not sent", description: result.error ?? "Please try again.", variant: "destructive" });
+        return;
+      }
+
+      if (fromComposer) resetComposer();
+      setTab("history");
+      if (result.status === "sent") {
+        toast({
+          title: "Campaign sent",
           description:
-            "The server has no email provider key (RESEND_API_KEY), so this was a dry run. Set the secret and send again.",
-          variant: "destructive",
+            result.delivered === undefined
+              ? "Everybody on your list has been handled."
+              : `Sent to ${people(sent)}.${result.failed ? ` ${people(result.failed)} could not be reached.` : ""}`,
         });
-      } else if (result.timedOut) {
+      } else if (result.status === "failed") {
         toast({
-          title: "Partially sent",
-          description: `${result.delivered} of ${result.total} delivered before the time limit. Open it from History to continue.`,
+          title: `Stopped after ${people(sent)}`,
+          description: `${result.error ?? ""} Nobody was mailed twice: press Continue to send the rest.`.trim(),
           variant: "destructive",
         });
-      } else if ((result.failed ?? 0) > 0) {
-        toast({
-          title: "Campaign sent with errors",
-          description: `Delivered to ${result.delivered} of ${result.total}. ${result.error ?? ""}`.trim(),
-          variant: "destructive",
-        });
-        resetComposer();
       } else {
-        toast({ title: "Campaign sent!", description: `Delivered to ${result.delivered} of ${result.total} subscribers.` });
-        resetComposer();
+        toast({ title: "Still being sent", description: "Something else is working on this campaign. Check back in a few minutes." });
       }
     } catch (error) {
       console.error("Error sending campaign:", error);
       toast({
-        title: "Campaign was not sent",
-        description: error instanceof Error ? error.message : "Please try again.",
+        title: "Sending was interrupted",
+        description: `${error instanceof Error ? error.message : "Please try again."} The History tab shows who has been reached.`,
         variant: "destructive",
       });
     } finally {
-      setIsSending(false);
+      setActive(null);
       fetchData();
     }
+  };
+
+  const handleSend = async () => {
+    setConfirmSend(false);
+    if (!validate(true)) return;
+    let id: string;
+    setIsSaving(true);
+    try {
+      id = await persistDraft();
+    } catch (error) {
+      toast({ title: "Could not save the campaign", description: (error as { message?: string })?.message, variant: "destructive" });
+      return;
+    } finally {
+      setIsSaving(false);
+    }
+    await runCampaign(id, true);
+  };
+
+  const handleSchedule = async (at: Date) => {
+    setScheduleOpen(false);
+    if (!validate(true)) return;
+    setIsSaving(true);
+    try {
+      const id = await persistDraft();
+      const { error } = await supabase.rpc("schedule_campaign", { p_campaign_id: id, p_at: at.toISOString() });
+      if (error) throw error;
+      toast({ title: "Scheduled", description: `Goes out ${format(at, "EEE, MMM d 'at' HH:mm")}.` });
+      resetComposer();
+      setTab("history");
+    } catch (error) {
+      toast({ title: "Could not schedule", description: (error as { message?: string })?.message, variant: "destructive" });
+    } finally {
+      setIsSaving(false);
+      fetchData();
+    }
+  };
+
+  const handleUnschedule = async (campaign: CampaignSummary) => {
+    const { data, error } = await supabase.rpc("unschedule_campaign", { p_campaign_id: campaign.id });
+    if (error || !data) {
+      toast({ title: "Could not cancel", description: error?.message ?? "It is already being sent.", variant: "destructive" });
+    } else {
+      toast({ title: "Schedule cancelled", description: "It is a draft again." });
+    }
+    fetchData();
   };
 
   const handleDelete = async () => {
@@ -345,7 +425,7 @@ export default function Campaigns() {
       toast({ title: "Could not delete", description: "Please try again.", variant: "destructive" });
     } else {
       if (editingId === campaignToDelete.id) resetComposer();
-      toast({ title: "Deleted", description: "The draft was removed." });
+      toast({ title: "Deleted" });
       fetchData();
     }
     setCampaignToDelete(null);
@@ -495,6 +575,17 @@ export default function Campaigns() {
                       {isTesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FlaskConical className="h-4 w-4" />}
                       Send test to me
                     </Button>
+                    {schedulerReady && (
+                      <Button
+                        variant="outline"
+                        className="gap-2"
+                        onClick={() => (validate(true) ? setScheduleOpen(true) : undefined)}
+                        disabled={busy}
+                      >
+                        <CalendarClock className="h-4 w-4" />
+                        Send later
+                      </Button>
+                    )}
                     <Button
                       variant="gradient"
                       className="gap-2"
@@ -516,9 +607,17 @@ export default function Campaigns() {
                   </div>
                 </div>
                 {isSending && (
-                  <p className="text-sm text-muted-foreground">
-                    Sending in batches. Large lists can take a minute or two, so keep this tab open.
-                  </p>
+                  <div className="space-y-2" role="status">
+                    <Progress value={active.progress ? (active.progress.done / active.progress.total) * 100 : 0} aria-label="Sending progress" />
+                    <p className="text-sm text-muted-foreground">
+                      {active.progress
+                        ? `${active.progress.done.toLocaleString()} of ${active.progress.total.toLocaleString()} handled. `
+                        : "Sending in batches. "}
+                      {schedulerReady
+                        ? "You can leave this page: the server finishes it."
+                        : "Keep this tab open. If it closes, you can continue from History and nobody is mailed twice."}
+                    </p>
+                  </div>
                 )}
                 {activeCount === 0 && !isLoading && (
                   <p className="text-sm text-muted-foreground">
@@ -530,85 +629,20 @@ export default function Campaigns() {
           </TabsContent>
 
           <TabsContent value="history" className="space-y-4 animate-fade-in">
-            {isLoading ? (
-              <div className="flex items-center justify-center py-16">
-                <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              </div>
-            ) : campaigns.length === 0 ? (
-              <Card>
-                <CardContent className="flex flex-col items-center justify-center py-16">
-                  <div className="rounded-full bg-accent p-4 mb-4">
-                    <Mail className="h-8 w-8 text-accent-foreground" />
-                  </div>
-                  <h3 className="text-lg font-semibold text-foreground mb-2">No campaigns yet</h3>
-                  <p className="text-muted-foreground text-center max-w-sm">
-                    Create your first campaign to start reaching your subscribers.
-                  </p>
-                </CardContent>
-              </Card>
-            ) : (
-              campaigns.map((campaign, index) => {
-                const config = statusConfig[campaign.status] || statusConfig.draft;
-                const StatusIcon = config.icon;
-                const editable = campaign.status === "draft" || campaign.status === "failed";
-                return (
-                  <Card key={campaign.id} className="animate-slide-up" style={{ animationDelay: `${Math.min(index, 8) * 60}ms` }}>
-                    <CardContent className="p-6">
-                      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex items-center gap-4 min-w-0">
-                          <div className={cn("p-3 rounded-xl shrink-0", config.color)}>
-                            <StatusIcon className={cn("h-5 w-5", campaign.status === "sending" && "animate-spin")} />
-                          </div>
-                          <div className="min-w-0">
-                            <h3 className="font-semibold text-foreground truncate">{campaign.subject}</h3>
-                            <div className="flex flex-wrap items-center gap-x-3 mt-1 text-sm text-muted-foreground">
-                              {campaign.status !== "draft" && (
-                                <span>{(campaign.recipients_count ?? 0).toLocaleString()} delivered</span>
-                              )}
-                              {campaign.failed_count > 0 && (
-                                <span className="text-destructive">{campaign.failed_count.toLocaleString()} failed</span>
-                              )}
-                              {campaign.status === "draft" && <span>Not sent yet</span>}
-                            </div>
-                            {campaign.last_error && (
-                              <p className="text-xs text-destructive mt-1 break-words">{campaign.last_error}</p>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 sm:text-right">
-                          <div>
-                            <Badge variant="outline" className={cn("capitalize", config.color)}>
-                              {config.label}
-                            </Badge>
-                            <p className="text-sm text-muted-foreground mt-1">
-                              {format(new Date(campaign.sent_at ?? campaign.created_at), "MMM d, yyyy")}
-                            </p>
-                          </div>
-                          {editable && (
-                            <div className="flex gap-1">
-                              <Button variant="outline" size="sm" className="gap-2" onClick={() => loadIntoComposer(campaign)}>
-                                {campaign.status === "failed" ? <RotateCw className="h-4 w-4" /> : <Pencil className="h-4 w-4" />}
-                                {campaign.status === "failed" ? "Retry" : "Edit"}
-                              </Button>
-                              {campaign.status === "draft" && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Delete draft"
-                                  onClick={() => setCampaignToDelete(campaign)}
-                                >
-                                  <Trash2 className="h-4 w-4 text-muted-foreground" />
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })
-            )}
+            <CampaignHistory
+              campaigns={campaigns}
+              stats={stats}
+              loading={isLoading}
+              hasMore={hasMore}
+              onLoadMore={() => setLimit((n) => n + PAGE)}
+              active={active}
+              schedulerReady={schedulerReady}
+              onEdit={(c) => loadIntoComposer(c, false)}
+              onDuplicate={(c) => loadIntoComposer(c, true)}
+              onContinue={setToContinue}
+              onUnschedule={handleUnschedule}
+              onDelete={setCampaignToDelete}
+            />
           </TabsContent>
         </Tabs>
       </div>
@@ -689,10 +723,37 @@ export default function Campaigns() {
         </AlertDialogContent>
       </AlertDialog>
 
+      <ScheduleDialog open={scheduleOpen} onOpenChange={setScheduleOpen} onSchedule={handleSchedule} />
+
+      <AlertDialog open={!!toContinue} onOpenChange={(open) => !open && setToContinue(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Send “{toContinue?.subject}” to the remaining {(stats.get(toContinue?.id ?? "")?.remaining ?? 0).toLocaleString()}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              People who already have it are left out, and so is anybody who unsubscribed since. {toContinue?.last_error}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const id = toContinue?.id;
+                setToContinue(null);
+                if (id) runCampaign(id, false);
+              }}
+            >
+              Continue sending
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AlertDialog open={!!campaignToDelete} onOpenChange={(open) => !open && setCampaignToDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this draft?</AlertDialogTitle>
+            <AlertDialogTitle>Delete this campaign?</AlertDialogTitle>
             <AlertDialogDescription>“{campaignToDelete?.subject}” will be permanently removed.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

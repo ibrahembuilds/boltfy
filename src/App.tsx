@@ -23,6 +23,7 @@ const FormEditor = lazy(() => import("./pages/FormEditor"));
 const Settings = lazy(() => import("./pages/Settings"));
 const PublicForm = lazy(() => import("./pages/PublicForm"));
 const Unsubscribe = lazy(() => import("./pages/Unsubscribe"));
+const ConfirmSubscription = lazy(() => import("./pages/ConfirmSubscription"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
 const TermsOfService = lazy(() => import("./pages/TermsOfService"));
 const Subscribers = lazy(() => import("./pages/Subscribers"));
@@ -80,6 +81,7 @@ function AppRoutes() {
       {/* Public Form - Shareable Link */}
       <Route path="/f/:slug" element={<PublicForm />} />
       <Route path="/unsubscribe" element={<Unsubscribe />} />
+      <Route path="/confirm" element={<ConfirmSubscription />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/terms" element={<TermsOfService />} />
       <Route path="/contact" element={<Contact />} />
