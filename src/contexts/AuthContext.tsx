@@ -7,7 +7,7 @@ interface AuthContextType {
   user: User | null;
   session: Session | null;
   loading: boolean;
-  signUp: (email: string, password: string, name: string) => Promise<{ error: Error | null }>;
+  signUp: (email: string, password: string, name: string) => Promise<{ error: Error | null; needsConfirmation?: boolean }>;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signInWithGoogle: () => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
@@ -18,6 +18,26 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 // Session timeout (30 minutes of inactivity)
 const SESSION_TIMEOUT = 30 * 60 * 1000;
+
+// When somebody last did something, shared by every open tab. Each tab used to
+// count for itself, so a forgotten tab signed you out of the one you were working in.
+const ACTIVITY_KEY = "boltfy_last_activity";
+
+function readActivity(): number {
+  try {
+    return Number(localStorage.getItem(ACTIVITY_KEY)) || 0;
+  } catch {
+    return 0; // storage blocked: this tab counts for itself
+  }
+}
+
+function writeActivity(at: number) {
+  try {
+    localStorage.setItem(ACTIVITY_KEY, String(at));
+  } catch {
+    /* storage blocked */
+  }
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -30,26 +50,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userRef = useRef<User | null>(null);
   userRef.current = user;
 
-  const signOut = useCallback(async () => {
-    logSecurityEvent({ type: 'login_success', details: { action: 'logout', email: userRef.current?.email } });
+  const endSession = useCallback(async (scope: "local" | "global") => {
+    logSecurityEvent({ type: 'login_success', details: { action: 'logout' } });
     secureStorage.clear();
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope });
     setUser(null);
     setSession(null);
   }, []);
+  const signOut = useCallback(() => endSession("global"), [endSession]);
 
   // Sign the user out after 30 minutes without interaction
   useEffect(() => {
     const events = ['mousedown', 'keydown', 'scroll', 'touchstart'];
     const markActive = () => {
-      lastActivityRef.current = Date.now();
+      const now = Date.now();
+      // Scrolling fires dozens of times a second; a write every few seconds is enough.
+      if (now - lastActivityRef.current > 5000) writeActivity(now);
+      lastActivityRef.current = now;
     };
     events.forEach(event => window.addEventListener(event, markActive, { passive: true }));
 
     const checkTimeout = setInterval(() => {
-      if (userRef.current && Date.now() - lastActivityRef.current > SESSION_TIMEOUT) {
+      const lastActivity = Math.max(lastActivityRef.current, readActivity());
+      if (userRef.current && Date.now() - lastActivity > SESSION_TIMEOUT) {
         logSecurityEvent({ type: 'suspicious_activity', details: { reason: 'session_timeout' } });
-        signOut();
+        endSession("local"); // this browser only: you may be working on another device
       }
     }, 60000); // Check every minute
 
@@ -57,7 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearInterval(checkTimeout);
       events.forEach(event => window.removeEventListener(event, markActive));
     };
-  }, [signOut]);
+  }, [endSession]);
 
   useEffect(() => {
     // Get initial session
@@ -88,16 +113,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Rate limiting check
     const rateLimit = checkRateLimit(`signup_${email}`, 3, 300000, 900000); // 3 attempts per 5 min, 15 min block
     if (!rateLimit.allowed) {
-      logSecurityEvent({ type: 'rate_limit', details: { action: 'signup', email } });
+      logSecurityEvent({ type: 'rate_limit', details: { action: 'signup' } });
       return {
         error: new Error(`Too many signup attempts. Please try again in ${rateLimit.blockedFor} seconds.`)
       };
     }
 
     try {
-      logSecurityEvent({ type: 'login_attempt', details: { action: 'signup', email } });
+      logSecurityEvent({ type: 'login_attempt', details: { action: 'signup' } });
 
-      const { error } = await supabase.auth.signUp({
+      const { data, error } = await supabase.auth.signUp({
         email,
         password,
         options: {
@@ -109,15 +134,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (error) {
-        logSecurityEvent({ type: 'login_failure', details: { action: 'signup', email, error: error.message } });
+        logSecurityEvent({ type: 'login_failure', details: { action: 'signup', error: error.message } });
         return { error: error as Error };
       }
 
       resetRateLimit(`signup_${email}`);
-      logSecurityEvent({ type: 'login_success', details: { action: 'signup', email } });
-      return { error: null };
+      logSecurityEvent({ type: 'login_success', details: { action: 'signup' } });
+      return { error: null, needsConfirmation: !data.session };
     } catch (error) {
-      logSecurityEvent({ type: 'login_failure', details: { action: 'signup', email, error: String(error) } });
+      logSecurityEvent({ type: 'login_failure', details: { action: 'signup', error: String(error) } });
       return { error: error as Error };
     }
   }, []);
@@ -126,14 +151,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Rate limiting check
     const rateLimit = checkRateLimit(`login_${email}`, 5, 300000, 900000); // 5 attempts per 5 min, 15 min block
     if (!rateLimit.allowed) {
-      logSecurityEvent({ type: 'rate_limit', details: { action: 'login', email } });
+      logSecurityEvent({ type: 'rate_limit', details: { action: 'login' } });
       return {
         error: new Error(`Too many login attempts. Please try again in ${rateLimit.blockedFor} seconds.`)
       };
     }
 
     try {
-      logSecurityEvent({ type: 'login_attempt', details: { action: 'login', email } });
+      logSecurityEvent({ type: 'login_attempt', details: { action: 'login' } });
 
       const { error } = await supabase.auth.signInWithPassword({
         email,
@@ -141,16 +166,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
       if (error) {
-        logSecurityEvent({ type: 'login_failure', details: { action: 'login', email, error: error.message } });
+        logSecurityEvent({ type: 'login_failure', details: { action: 'login', error: error.message } });
         return { error: error as Error };
       }
 
       resetRateLimit(`login_${email}`);
       lastActivityRef.current = Date.now();
-      logSecurityEvent({ type: 'login_success', details: { action: 'login', email } });
+      logSecurityEvent({ type: 'login_success', details: { action: 'login' } });
       return { error: null };
     } catch (error) {
-      logSecurityEvent({ type: 'login_failure', details: { action: 'login', email, error: String(error) } });
+      logSecurityEvent({ type: 'login_failure', details: { action: 'login', error: String(error) } });
       return { error: error as Error };
     }
   }, []);
@@ -161,7 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin
+          redirectTo: `${window.location.origin}/login`, // which sends signed-in people on to the app
         }
       });
 

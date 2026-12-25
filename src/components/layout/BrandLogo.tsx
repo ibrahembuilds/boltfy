@@ -27,7 +27,7 @@ export const BrandLogo = ({ className, iconOnly = false, size = "md" }: BrandLog
                 "relative flex items-center justify-center rounded-2xl bg-gradient-to-br from-primary via-indigo-600 to-purple-600 p-[2px] shadow-lg group-hover:shadow-primary/25 transition-all duration-500 group-hover:scale-105 group-hover:rotate-3",
                 sizes[size]
             )}>
-                <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center overflow-hidden">
+                <div className="relative w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center overflow-hidden">
                     <svg
                         viewBox="0 0 24 24"
                         fill="none"

@@ -1,7 +1,7 @@
 import { Layout } from "@/components/layout/Layout";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AudienceTab } from "@/components/subscribers/AudienceTab";
-import { ResponsesTab } from "@/components/subscribers/ResponsesTab";
+import { ResponsesTable } from "@/components/forms/ResponsesTable";
 import { Inbox, Users } from "lucide-react";
 
 export default function Subscribers() {
@@ -30,7 +30,7 @@ export default function Subscribers() {
             <AudienceTab />
           </TabsContent>
           <TabsContent value="responses" className="animate-fade-in">
-            <ResponsesTab />
+            <ResponsesTable />
           </TabsContent>
         </Tabs>
       </div>

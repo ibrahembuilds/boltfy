@@ -1,51 +1,16 @@
-import { useState, useEffect, useRef } from "react";
-import { useParams, Link, useLocation } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { CheckCircle, Loader2, MailCheck } from "lucide-react";
+import { FormView, type FormValues } from "@/components/forms/FormView";
+import { SEO } from "@/components/layout/SEO";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, CheckCircle, Send, Globe } from "lucide-react";
 import type { Json } from "@/integrations/supabase/types";
-import { SEO } from "@/components/layout/SEO";
 import { emailService } from "@/lib/email";
-
-interface FormField {
-    id: string;
-    type: string;
-    label: string;
-    placeholder?: string;
-    required?: boolean;
-    options?: string[];
-}
-
-interface FormStyle {
-    primaryColor: string;
-    backgroundColor: string;
-    textColor: string;
-    buttonText: string;
-    buttonTextColor: string;
-    borderRadius: number;
-    fontFamily: string;
-    titleAlignment: "left" | "center" | "right";
-    labelAlignment: "left" | "center" | "right";
-    padding: number;
-    spacing: number;
-    logoUrl: string;
-    logoSize: number;
-    showLogo: boolean;
-    buttonStyle: "solid" | "outline" | "gradient";
-    isSubscriberForm: boolean;
-    backgroundStyle: "solid" | "gradient" | "pattern";
-    gradientDirection: string;
-    secondaryColor: string;
-    borderColor: string;
-    inputBackground: string;
-}
+import { isEmailAddress } from "@/lib/emailAddress";
+import { findName, formBackground, formButton, inputIdFor, readFields, readStyle, useFormFonts, type FormField } from "@/lib/formStyle";
 
 interface CustomForm {
     id: string;
@@ -56,69 +21,58 @@ interface CustomForm {
     settings: Json;
 }
 
-const defaultStyle: FormStyle = {
-    primaryColor: "#6366f1",
-    backgroundColor: "#ffffff",
-    textColor: "#1e293b",
-    buttonText: "Submit",
-    buttonTextColor: "#ffffff",
-    borderRadius: 12,
-    fontFamily: "Inter",
-    titleAlignment: "center",
-    labelAlignment: "left",
-    padding: 32,
-    spacing: 20,
-    logoUrl: "",
-    logoSize: 60,
-    showLogo: false,
-    buttonStyle: "solid",
-    isSubscriberForm: false,
-    backgroundStyle: "solid",
-    gradientDirection: "to bottom right",
-    secondaryColor: "#8b5cf6",
-    borderColor: "#e2e8f0",
-    inputBackground: "#f8fafc",
-};
+type Subscription = null | "subscribed" | "confirm" | "invalid_email";
+
+const MIN_FILL_MS = 1500;
+
+const emptyValues = (fields: FormField[]): FormValues =>
+    Object.fromEntries(fields.map((f) => [f.id, f.type === "checkbox" ? false : ""]));
+
+/** Store the answers. Falls back to the previous function on a database that has not been updated yet. */
+async function submitForm(form: CustomForm, values: FormValues, name: string | null, isSubscriberForm: boolean) {
+    const args = { p_form_id: form.id, p_metadata: values as unknown as Json, p_subscriber_name: name };
+    const { data, error } = await supabase.rpc("submit_form", args);
+    if (!error) {
+        const result = data as { submission_id?: string; subscription?: Subscription } | null;
+        return { id: result?.submission_id, subscription: result?.subscription ?? null };
+    }
+    if (error.code !== "PGRST202") throw error; // PGRST202: no such function
+
+    const old = await supabase.rpc("submit_public_form", args);
+    if (old.error) throw old.error;
+    return { id: old.data ?? undefined, subscription: (isSubscriberForm ? "subscribed" : null) as Subscription };
+}
 
 export default function PublicForm() {
     const { slug } = useParams();
-    const location = useLocation();
+    const [searchParams] = useSearchParams();
+    const isEmbed = searchParams.get("embed") === "true";
     const { toast } = useToast();
     const [form, setForm] = useState<CustomForm | null>(null);
     const [loading, setLoading] = useState(true);
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
     const [submitting, setSubmitting] = useState(false);
-    const [submitted, setSubmitted] = useState(false);
-    const [formData, setFormData] = useState<Record<string, string | boolean>>({});
+    const [submitted, setSubmitted] = useState<{ subscription: Subscription } | null>(null);
+    const [values, setValues] = useState<FormValues>({});
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [honeypot, setHoneypot] = useState("");
-    const [isEmbed, setIsEmbed] = useState(() => {
-        const params = new URLSearchParams(window.location.search);
-        return params.get("embed") === "true";
-    });
-    const formRef = useRef<HTMLDivElement>(null);
-    // Timestamp the form actually became visible, so a submission that
-    // arrives implausibly fast can be treated as automated.
-    const shownAtRef = useRef<number | null>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
+    /** When the form became visible. */
+    const shownAt = useRef(0);
 
+    const fields = readFields(form?.fields);
+    const style = readStyle(form?.settings);
+    useFormFonts(style.fontFamily);
+
+    // Embedded: tell the page around us how high the form is.
     useEffect(() => {
-        const params = new URLSearchParams(location.search);
-        setIsEmbed(params.get("embed") === "true");
-    }, [location]);
-
-    useEffect(() => {
-        if (!isEmbed) return;
-
-        const observer = new ResizeObserver((entries) => {
-            for (const entry of entries) {
-                const height = entry.contentRect.height + 40; // Add some buffer
-                window.parent.postMessage({ type: "resize", height }, "*");
-            }
+        const node = containerRef.current;
+        if (!isEmbed || !node) return;
+        const observer = new ResizeObserver(() => {
+            window.parent.postMessage({ type: "resize", height: Math.ceil(node.getBoundingClientRect().height) + 40 }, "*");
         });
-
-        if (formRef.current) {
-            observer.observe(formRef.current);
-        }
-
+        observer.observe(node);
         return () => observer.disconnect();
     }, [isEmbed, loading, submitted]);
 
@@ -128,6 +82,7 @@ export default function PublicForm() {
 
         const load = async () => {
             setLoading(true);
+            setLoadFailed(false);
 
             // get_public_form exposes only what is needed to render and fill the
             // form: no owner id, no notification address. It resolves a slug
@@ -135,24 +90,12 @@ export default function PublicForm() {
             const { data, error } = await supabase.rpc("get_public_form", { p_slug: slug });
             if (cancelled) return;
 
-            if (error) {
-                console.error("Error fetching form:", error);
-            }
-
+            if (error) console.error("Error fetching form:", error);
             const found = Array.isArray(data) ? data[0] : null;
-            if (!found) {
-                setForm(null);
-            } else {
-                setForm(found);
-                const fields = Array.isArray(found.fields) ? found.fields as unknown as FormField[] : [];
-                const initialData: Record<string, string | boolean> = {};
-                fields.forEach((field) => {
-                    initialData[field.id] = field.type === "checkbox" ? false : "";
-                });
-                setFormData(initialData);
-                shownAtRef.current = Date.now();
-            }
-
+            setForm(found ?? null);
+            setLoadFailed(!!error);
+            setValues(emptyValues(readFields(found?.fields)));
+            shownAt.current = Date.now();
             setLoading(false);
         };
 
@@ -160,107 +103,60 @@ export default function PublicForm() {
         return () => {
             cancelled = true;
         };
-    }, [slug]);
+    }, [slug, attempt]);
 
-    const validateForm = () => {
-        const fields = Array.isArray(form?.fields) ? form.fields as unknown as FormField[] : [];
-        const newErrors: Record<string, string> = {};
-
-        fields.forEach((field) => {
-            if (field.required) {
-                const value = formData[field.id];
-                if (field.type === "checkbox") {
-                    if (!value) {
-                        newErrors[field.id] = "This field is required";
-                    }
-                } else if (!value || (typeof value === "string" && !value.trim())) {
-                    newErrors[field.id] = "This field is required";
-                }
+    const validate = () => {
+        const found: Record<string, string> = {};
+        for (const field of fields) {
+            const value = values[field.id];
+            const empty = field.type === "checkbox" ? !value : !String(value ?? "").trim();
+            if (field.required && empty) {
+                found[field.id] = field.type === "checkbox" ? "Please tick this box" : "This field is required";
+            } else if (field.type === "email" && !empty && !isEmailAddress(String(value).trim())) {
+                found[field.id] = "Please enter a valid email address";
             }
-
-            if (field.type === "email" && formData[field.id]) {
-                const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-                if (!emailRegex.test(String(formData[field.id]))) {
-                    newErrors[field.id] = "Please enter a valid email";
-                }
-            }
-        });
-
-        setErrors(newErrors);
-        return Object.keys(newErrors).length === 0;
+        }
+        setErrors(found);
+        const first = fields.find((f) => found[f.id]);
+        if (first) document.getElementById(inputIdFor(first.id))?.focus();
+        return !first;
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!form || submitting) return;
+        if (!validate()) return;
 
-        if (!form) return;
-
-        // Bot heuristics: a filled honeypot or an implausibly fast submit
-        // (a human can't read the form and type into it in under a second)
-        // are treated as spam. Pretend to succeed so bots don't learn why
-        // they were blocked.
-        const submittedTooFast = shownAtRef.current !== null && Date.now() - shownAtRef.current < 1500;
-        if (honeypot || submittedTooFast) {
-            setSubmitted(true);
-            return;
-        }
-
-        if (!validateForm()) {
-            toast({
-                title: "Please fix the errors",
-                description: "Some required fields are missing",
-                variant: "destructive",
-            });
+        // A hidden field only a bot fills in. Pretend it worked, so it does not learn why.
+        if (honeypot) {
+            setSubmitted({ subscription: null });
             return;
         }
 
         setSubmitting(true);
-
         try {
-            const style = getFormStyle();
-            const fields = Array.isArray(form.fields) ? form.fields as unknown as FormField[] : [];
+            // Nobody answers this fast except bots, and people whose browser fills the
+            // form in for them. Slow both down; never throw a real answer away.
+            const early = MIN_FILL_MS - (Date.now() - shownAt.current);
+            if (early > 0) await new Promise((resolve) => setTimeout(resolve, early));
 
-            // A display name for newsletter signups (the address itself is taken
-            // from the form's email field on the server, and whether this form
-            // adds subscribers at all is decided by the form's own settings).
-            let name = "";
-            if (style.isSubscriberForm) {
-                fields.forEach((field) => {
-                    const value = String(formData[field.id] || "");
-                    if ((field.label.toLowerCase().includes("name") || field.type === "text") && value && !name) {
-                        name = value;
-                    }
+            // The address itself is taken from the form's email field on the server, and
+            // whether this form adds subscribers is decided by the form's own settings.
+            const name = style.isSubscriberForm ? findName(fields, values) : "";
+            const { id, subscription } = await submitForm(form, values, name || null, style.isSubscriberForm);
+
+            // Tells the owner, and mails the visitor a confirmation link if one is due. A
+            // failure must never cost the visitor their submission, so this is not awaited.
+            if (id) {
+                emailService.sendFormNotification(id).catch((error) => {
+                    console.error("Failed to send email notification:", error);
                 });
             }
-
-            const { data: submissionId, error: submissionError } = await supabase.rpc("submit_public_form", {
-                p_form_id: form.id,
-                p_metadata: formData as unknown as Json,
-                p_subscriber_name: name || null,
-            });
-
-            if (submissionError) throw submissionError;
-
-            // Tell the form owner. The server reads the stored submission and
-            // sends at most one email per submission; failures must never cost
-            // the visitor their successful submission, so this is not awaited.
-            if (typeof submissionId === "string") {
-                emailService.sendFormNotification(submissionId).catch((emailError) => {
-                    console.error("Failed to send email notification:", emailError);
-                });
-            }
-
-            setSubmitted(true);
-            toast({
-                title: "Thank you! 🎉",
-                description: style.isSubscriberForm
-                    ? "You've been added to our list!"
-                    : "Your response has been submitted.",
-            });
+            setSubmitted({ subscription });
         } catch (error) {
             toast({
-                title: "Something went wrong",
-                description: error instanceof Error ? error.message : "Please try again",
+                title: "Your answers were not sent",
+                description: (error as { message?: string } | null)?.message || "Please check your connection and try again.",
                 variant: "destructive",
             });
         } finally {
@@ -268,158 +164,23 @@ export default function PublicForm() {
         }
     };
 
-    const handleInputChange = (fieldId: string, value: string | boolean) => {
-        setFormData((prev) => ({ ...prev, [fieldId]: value }));
-        if (errors[fieldId]) {
-            setErrors((prev) => {
-                const newErrors = { ...prev };
-                delete newErrors[fieldId];
-                return newErrors;
-            });
-        }
-    };
-
-    const getFormStyle = (): FormStyle => {
-        const settings = form?.settings as { style?: Partial<FormStyle> } | null;
-        return { ...defaultStyle, ...settings?.style };
-    };
-
-    const getBackgroundStyle = (style: FormStyle) => {
-        switch (style.backgroundStyle) {
-            case "gradient":
-                return {
-                    background: `linear-gradient(${style.gradientDirection}, ${style.primaryColor}, ${style.secondaryColor})`,
-                };
-            case "pattern":
-                return {
-                    background: style.backgroundColor,
-                    backgroundImage: `radial-gradient(${style.primaryColor}15 1px, transparent 1px)`,
-                    backgroundSize: "20px 20px",
-                };
-            default:
-                return { backgroundColor: style.backgroundColor };
-        }
-    };
-
-    const getButtonStyle = (style: FormStyle) => {
-        switch (style.buttonStyle) {
-            case "outline":
-                return {
-                    backgroundColor: "transparent",
-                    color: style.primaryColor,
-                    border: `2px solid ${style.primaryColor}`,
-                    borderRadius: `${style.borderRadius}px`,
-                };
-            case "gradient":
-                return {
-                    background: `linear-gradient(135deg, ${style.primaryColor}, ${style.secondaryColor})`,
-                    color: style.buttonTextColor,
-                    border: "none",
-                    borderRadius: `${style.borderRadius}px`,
-                };
-            default:
-                return {
-                    backgroundColor: style.primaryColor,
-                    color: style.buttonTextColor,
-                    border: "none",
-                    borderRadius: `${style.borderRadius}px`,
-                };
-        }
-    };
-
-    // Prefixed so a field called "website" can never clash with another element's id.
-    const inputIdFor = (fieldId: string) => `f_${fieldId}`;
-
-    const renderField = (field: FormField, style: FormStyle) => {
-        const hasError = !!errors[field.id];
-        const inputId = inputIdFor(field.id);
-
-        const inputStyle = {
-            borderRadius: `${style.borderRadius}px`,
-            backgroundColor: style.inputBackground || "#f8fafc",
-            borderColor: hasError ? "#ef4444" : (style.borderColor || "#e2e8f0"),
-            color: style.textColor,
-        };
-
-        switch (field.type) {
-            case "textarea":
-                return (
-                    <Textarea
-                        id={inputId}
-                        aria-invalid={hasError}
-                        placeholder={field.placeholder}
-                        value={String(formData[field.id] || "")}
-                        onChange={(e) => handleInputChange(field.id, e.target.value)}
-                        style={inputStyle}
-                        rows={4}
-                        className={hasError ? "ring-2 ring-red-200" : ""}
-                    />
-                );
-            case "select":
-                return (
-                    <Select
-                        value={String(formData[field.id] || "")}
-                        onValueChange={(value) => handleInputChange(field.id, value)}
-                    >
-                        <SelectTrigger id={inputId} aria-invalid={hasError} style={inputStyle} className={hasError ? "ring-2 ring-red-200" : ""}>
-                            <SelectValue placeholder="Select an option..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {field.options?.map((option) => (
-                                <SelectItem key={option} value={option}>
-                                    {option}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                );
-            case "checkbox":
-                return (
-                    <div className="flex items-center gap-3">
-                        <Checkbox
-                            id={inputId}
-                            aria-invalid={hasError}
-                            checked={Boolean(formData[field.id])}
-                            onCheckedChange={(checked) => handleInputChange(field.id, Boolean(checked))}
-                            style={{ borderColor: style.primaryColor }}
-                        />
-                        <label
-                            htmlFor={inputId}
-                            className="text-sm leading-none cursor-pointer"
-                            style={{ color: style.textColor }}
-                        >
-                            {field.label}
-                        </label>
-                    </div>
-                );
-            default:
-                return (
-                    <Input
-                        id={inputId}
-                        aria-invalid={hasError}
-                        type={field.type}
-                        placeholder={field.placeholder}
-                        value={String(formData[field.id] || "")}
-                        onChange={(e) => handleInputChange(field.id, e.target.value)}
-                        style={inputStyle}
-                        className={`h-12 ${hasError ? "ring-2 ring-red-200" : ""}`}
-                    />
-                );
-        }
+    const handleChange = (fieldId: string, value: string | boolean) => {
+        setValues((prev) => ({ ...prev, [fieldId]: value }));
+        setErrors((prev) => {
+            if (!prev[fieldId]) return prev;
+            const { [fieldId]: _fixed, ...rest } = prev;
+            return rest;
+        });
     };
 
     if (loading) {
         return (
-            <div className={`min-h-screen flex flex-col items-center justify-center gap-4 ${isEmbed ? "bg-transparent" : "bg-background"}`}>
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-primary to-indigo-600 p-0.5 shadow-xl animate-pulse">
-                    <div className="w-full h-full bg-slate-900 rounded-[14px] flex items-center justify-center overflow-hidden">
-                        <img src="/icon-192.png" alt="Boltfy" className="w-10 h-10 object-contain" />
-                    </div>
-                </div>
-                <div className="flex flex-col items-center gap-1">
-                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                    <p className="text-xs font-medium text-muted-foreground tracking-widest uppercase">Loading Form</p>
-                </div>
+            <div
+                className={`min-h-screen flex items-center justify-center ${isEmbed ? "bg-transparent" : "bg-background"}`}
+                role="status"
+                aria-label="Loading form"
+            >
+                <Loader2 className="h-8 w-8 animate-spin text-primary" />
             </div>
         );
     }
@@ -427,22 +188,23 @@ export default function PublicForm() {
     if (!form) {
         return (
             <div className={`min-h-screen flex items-center justify-center p-4 ${isEmbed ? "bg-transparent" : "bg-background"}`}>
+                <SEO title={loadFailed ? "Could not load the form" : "Form not found"} noIndex />
                 <Card className={`max-w-md w-full text-center border-border bg-card ${isEmbed ? "shadow-none border-none" : "shadow-2xl"}`}>
                     <CardContent className="pt-12 pb-12 flex flex-col items-center">
-                        <div className="w-20 h-20 rounded-full bg-destructive/10 flex items-center justify-center mb-6">
-                            <div className="text-4xl">🔍</div>
-                        </div>
-                        <h1 className="text-2xl font-bold text-foreground mb-2">Form Not Found</h1>
+                        <h1 className="text-2xl font-bold text-foreground mb-2">{loadFailed ? "Could not load the form" : "Form not found"}</h1>
                         <p className="text-muted-foreground mb-8 text-sm max-w-[280px]">
-                            This form doesn't exist or may have been removed by its creator.
+                            {loadFailed
+                                ? "Please check your connection and try again."
+                                : "This form doesn't exist or may have been removed by its creator."}
                         </p>
-                        {!isEmbed && (
-                            <Link to="/">
-                                <Button variant="outline" className="gap-2">
-                                    <CheckCircle className="h-4 w-4" />
-                                    Create Your Own Form
-                                </Button>
-                            </Link>
+                        {loadFailed ? (
+                            <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+                        ) : (
+                            !isEmbed && (
+                                <Link to="/">
+                                    <Button variant="outline">Create your own form</Button>
+                                </Link>
+                            )
                         )}
                     </CardContent>
                 </Card>
@@ -450,60 +212,65 @@ export default function PublicForm() {
         );
     }
 
-    const fields = Array.isArray(form.fields) ? form.fields as unknown as FormField[] : [];
-    const style = getFormStyle();
+    const pageClass = `min-h-screen flex items-center justify-center ${isEmbed ? "p-0 bg-transparent" : "py-12 px-4 bg-[#f8fafc]"}`;
+    const embedStyle = isEmbed ? { borderRadius: 0, boxShadow: "none" } : undefined;
 
     if (submitted) {
+        const { subscription } = submitted;
+        const emailField = fields.find((f) => f.type === "email" && values[f.id]);
+        const address = emailField ? String(values[emailField.id]).trim() : "your address";
+        const message =
+            subscription === "confirm"
+                ? `One more step: we've sent an email to ${address}. Click the link in it to join the list.`
+                : subscription === "invalid_email"
+                  ? `Your answers were sent, but “${address}” is not a valid email address, so you were not added to the list.`
+                  : subscription === "subscribed"
+                    ? "You're signed up."
+                    : "Your response has been submitted.";
+        const Icon = subscription === "confirm" ? MailCheck : CheckCircle;
         return (
-            <div
-                className={`min-h-screen flex items-center justify-center ${isEmbed ? "p-0 bg-transparent" : "p-4 bg-[#f8fafc]"}`}
-            >
+            <div className={pageClass}>
+                <SEO title={form.name} plainTitle noIndex />
                 <div
                     className={`${isEmbed ? "w-full" : "max-w-md w-full"} text-center shadow-2xl`}
-                    ref={formRef}
+                    ref={containerRef}
+                    role="status"
                     style={{
-                        ...getBackgroundStyle(style),
-                        borderRadius: isEmbed ? 0 : `${style.borderRadius}px`,
+                        ...formBackground(style),
+                        borderRadius: `${style.borderRadius}px`,
                         padding: `${style.padding * 1.5}px`,
-                        fontFamily: style.fontFamily,
-                        boxShadow: isEmbed ? "none" : undefined,
-                        border: isEmbed ? "none" : undefined,
+                        fontFamily: `"${style.fontFamily}", system-ui, sans-serif`,
+                        ...embedStyle,
                     }}
                 >
                     <div
                         className="w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6"
                         style={{ backgroundColor: `${style.primaryColor}20` }}
                     >
-                        <CheckCircle className="h-10 w-10" style={{ color: style.primaryColor }} />
+                        <Icon className="h-10 w-10" style={{ color: style.primaryColor }} />
                     </div>
-                    <h1
-                        className="text-2xl font-bold mb-2"
-                        style={{ color: style.textColor }}
-                    >
-                        Thank You! 🎉
+                    <h1 className="text-2xl font-bold mb-2" style={{ color: style.textColor }}>
+                        {subscription === "confirm" ? "Check your inbox" : "Thank you!"}
                     </h1>
-                    <p
-                        className="mb-6 opacity-75"
-                        style={{ color: style.textColor }}
-                    >
-                        {style.isSubscriberForm
-                            ? "You've been added to our newsletter!"
-                            : "Your response has been submitted successfully."}
+                    <p className="opacity-75 break-words" style={{ color: style.textColor }}>
+                        {message}
                     </p>
+                    {/* Shown to everybody, so it does not reveal who had left before. */}
+                    {subscription === "subscribed" && (
+                        <p className="mt-3 text-xs opacity-60" style={{ color: style.textColor }}>
+                            Left this list before? Then we've sent you an email to confirm that you want to come back.
+                        </p>
+                    )}
                     <Button
                         onClick={() => {
-                            setSubmitted(false);
-                            setFormData({});
-                            const initialData: Record<string, string | boolean> = {};
-                            fields.forEach((field) => {
-                                initialData[field.id] = field.type === "checkbox" ? false : "";
-                            });
-                            setFormData(initialData);
+                            setSubmitted(null);
+                            setValues(emptyValues(fields));
+                            shownAt.current = Date.now();
                         }}
-                        style={getButtonStyle(style)}
-                        className="h-12 px-8"
+                        style={formButton(style)}
+                        className="h-auto min-h-12 px-8 mt-6"
                     >
-                        Submit Another Response
+                        Submit another response
                     </Button>
                 </div>
             </div>
@@ -511,151 +278,45 @@ export default function PublicForm() {
     }
 
     return (
-        <div
-            className={`min-h-screen flex items-center justify-center ${isEmbed ? "p-0 bg-transparent" : "py-12 px-4 bg-[#f8fafc]"}`}
-        >
-            <div className={`${isEmbed ? "w-full" : "max-w-lg w-full"}`} ref={formRef}>
-                <div
-                    className="shadow-2xl"
-                    style={{
-                        ...getBackgroundStyle(style),
-                        borderRadius: isEmbed ? 0 : `${style.borderRadius}px`,
-                        padding: `${style.padding}px`,
-                        fontFamily: style.fontFamily,
-                        boxShadow: isEmbed ? "none" : undefined,
-                        border: isEmbed ? "none" : undefined,
-                    }}
+        <div className={pageClass}>
+            <SEO title={form.name} plainTitle description={form.description || `Fill in “${form.name}”.`} />
+            <div className={isEmbed ? "w-full" : "max-w-lg w-full"} ref={containerRef}>
+                <FormView
+                    name={form.name}
+                    description={form.description}
+                    fields={fields}
+                    style={style}
+                    values={values}
+                    errors={errors}
+                    onChange={handleChange}
+                    onSubmit={handleSubmit}
+                    submitting={submitting}
+                    containerStyle={embedStyle}
                 >
-                    <SEO
-                        title={form.name}
-                        description={form.description || `Submit your response to ${form.name} - Created with Boltfy.`}
-                    />
-                    {/* Logo */}
-                    {style.showLogo && style.logoUrl && (
-                        <div
-                            className="mb-6"
-                            style={{ textAlign: style.titleAlignment }}
-                        >
-                            <img
-                                src={style.logoUrl}
-                                alt="Logo"
-                                style={{
-                                    height: style.logoSize,
-                                    display: "inline-block",
-                                }}
-                                onError={(e) => {
-                                    (e.target as HTMLImageElement).style.display = "none";
-                                }}
-                            />
-                        </div>
-                    )}
-
-                    {/* Title & Description */}
-                    <div
-                        className="mb-8"
-                        style={{ textAlign: style.titleAlignment }}
-                    >
-                        <h1
-                            className="text-2xl font-bold mb-2"
-                            style={{ color: style.textColor }}
-                        >
-                            {form.name}
-                        </h1>
-                        {form.description && (
-                            <p
-                                className="opacity-75"
-                                style={{ color: style.textColor }}
-                            >
-                                {form.description}
-                            </p>
-                        )}
+                    {/* Honeypot: hidden from sighted users and screen readers,
+                        but visible to simple bots that auto-fill every field. */}
+                    <div className="absolute -left-[9999px] w-px h-px overflow-hidden" aria-hidden="true">
+                        <label htmlFor="hp_website">Leave this empty</label>
+                        <input
+                            type="text"
+                            id="hp_website"
+                            name="website"
+                            tabIndex={-1}
+                            autoComplete="off"
+                            data-1p-ignore=""
+                            data-lpignore="true"
+                            value={honeypot}
+                            onChange={(e) => setHoneypot(e.target.value)}
+                        />
                     </div>
+                </FormView>
 
-                    {/* Form */}
-                    <form
-                        onSubmit={handleSubmit}
-                        className="flex flex-col"
-                        style={{ gap: `${style.spacing}px` }}
-                    >
-                        {/* Honeypot: hidden from sighted users and screen readers,
-                            but visible to simple bots that auto-fill every field. */}
-                        <div className="absolute -left-[9999px] w-px h-px overflow-hidden" aria-hidden="true">
-                            <label htmlFor="hp_website">Website</label>
-                            <input
-                                type="text"
-                                id="hp_website"
-                                name="website"
-                                tabIndex={-1}
-                                autoComplete="off"
-                                value={honeypot}
-                                onChange={(e) => setHoneypot(e.target.value)}
-                            />
-                        </div>
-
-                        {fields.map((field) => (
-                            <div key={field.id} className="space-y-2">
-                                {field.type !== "checkbox" && (
-                                    <Label
-                                        htmlFor={inputIdFor(field.id)}
-                                        className="font-medium text-sm"
-                                        style={{
-                                            color: style.textColor,
-                                            display: "block",
-                                            textAlign: style.labelAlignment,
-                                        }}
-                                    >
-                                        {field.label}
-                                        {field.required && <span className="text-red-500 ml-1">*</span>}
-                                    </Label>
-                                )}
-                                {renderField(field, style)}
-                                {errors[field.id] && (
-                                    <p className="text-xs text-red-500">{errors[field.id]}</p>
-                                )}
-                            </div>
-                        ))}
-
-                        <Button
-                            type="submit"
-                            className="w-full h-12 text-base font-medium mt-4 transition-all hover:scale-[1.02] active:scale-[0.98]"
-                            style={getButtonStyle(style)}
-                            disabled={submitting}
-                        >
-                            {submitting ? (
-                                <>
-                                    <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                                    Submitting...
-                                </>
-                            ) : (
-                                <>
-                                    {style.buttonText}
-                                    <Send className="ml-2 h-4 w-4" />
-                                </>
-                            )}
-                        </Button>
-
-                        {style.isSubscriberForm && (
-                            <p
-                                className="text-xs text-center mt-2 opacity-60"
-                                style={{ color: style.textColor }}
-                            >
-                                📧 Your email will be added to our newsletter
-                            </p>
-                        )}
-                    </form>
-                </div>
-
-                {/* Footer */}
                 {!isEmbed && (
                     <div className="text-center mt-10">
-                        <Link to="/" className="inline-flex items-center gap-2 group opacity-60 hover:opacity-100 transition-all">
-                            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-primary to-indigo-600 p-0.5 shadow-sm group-hover:scale-110 transition-transform">
-                                <div className="w-full h-full bg-slate-900 rounded-[7px] flex items-center justify-center overflow-hidden">
-                                    <img src="/icon-192.png" alt="Boltfy" className="w-4 h-4 object-contain" />
-                                </div>
-                            </div>
-                            <span className="text-sm font-medium text-slate-500 group-hover:text-slate-700 transition-colors tracking-tight">
-                                Powered by <span className="font-bold text-slate-700 dark:text-slate-200">Boltfy</span>
+                        <Link to="/" className="inline-flex items-center gap-2 opacity-70 hover:opacity-100 transition-opacity">
+                            <img src="/icon-192.png" alt="" className="w-6 h-6 object-contain" />
+                            <span className="text-sm font-medium text-slate-600">
+                                Powered by <span className="font-bold text-slate-700">Boltfy</span>
                             </span>
                         </Link>
                     </div>

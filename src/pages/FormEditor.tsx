@@ -7,9 +7,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FormBuilder, FormField, FormStyle, defaultFormStyle } from "@/components/forms/FormBuilder";
-import { FormPreview } from "@/components/forms/FormPreview";
-import { FormSubmissions } from "@/components/forms/FormSubmissions";
+import { FormBuilder } from "@/components/forms/FormBuilder";
+import { FormView, type FormValues } from "@/components/forms/FormView";
+import { ResponsesTable } from "@/components/forms/ResponsesTable";
+import { isEmailAddress } from "@/lib/emailAddress";
+import { cleanOptions, defaultFormStyle, readFields, readStyle, type FormField, type FormStyle } from "@/lib/formStyle";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -25,6 +27,11 @@ interface CustomForm {
   fields: Json;
   settings: Json;
 }
+
+const snapshot = (name: string, slug: string, description: string, fields: FormField[], style: FormStyle, notificationEmail: string) =>
+  JSON.stringify([name, slug, description, fields, style, notificationEmail]);
+const NO_VALUES: FormValues = {};
+const EMPTY = snapshot("", "", "", [], defaultFormStyle, "");
 
 export default function FormEditor() {
   const { id } = useParams();
@@ -42,6 +49,8 @@ export default function FormEditor() {
   const [fields, setFields] = useState<FormField[]>([]);
   const [style, setStyle] = useState<FormStyle>(defaultFormStyle);
   const [notificationEmail, setNotificationEmail] = useState("");
+  /** What the server has, to warn before unsaved work is lost. */
+  const [saved, setSaved] = useState(EMPTY);
   const [formId, setFormId] = useState<string | null>(isNew ? null : id || null);
 
   // New state for builder orchestration
@@ -65,15 +74,11 @@ export default function FormEditor() {
     setName(data.name);
     setSlug(data.slug);
     setDescription(data.description || "");
-    setFields(Array.isArray(data.fields) ? (data.fields as unknown as FormField[]) : []);
-
-    const settings = data.settings as { style?: FormStyle; notification_email?: string } | null;
-    if (settings?.style) {
-      setStyle({ ...defaultFormStyle, ...settings.style });
-    }
-    if (settings?.notification_email) {
-      setNotificationEmail(settings.notification_email);
-    }
+    setFields(readFields(data.fields));
+    setStyle(readStyle(data.settings));
+    const notification = (data.settings as { notification_email?: string } | null)?.notification_email ?? "";
+    setNotificationEmail(notification);
+    setSaved(snapshot(data.name, data.slug, data.description || "", readFields(data.fields), readStyle(data.settings), notification));
 
     setFormId(data.id);
     setLoading(false);
@@ -84,6 +89,18 @@ export default function FormEditor() {
       fetchForm(id);
     }
   }, [id, isNew, fetchForm]);
+
+  const dirty = !loading && snapshot(name, slug, description, fields, style, notificationEmail) !== saved;
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const goBack = () => {
+    if (!dirty || window.confirm("You have unsaved changes. Leave without saving?")) navigate("/forms");
+  };
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -97,7 +114,7 @@ export default function FormEditor() {
     }
 
     const trimmedNotification = notificationEmail.trim();
-    if (trimmedNotification && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedNotification)) {
+    if (trimmedNotification && !isEmailAddress(trimmedNotification)) {
       toast({ title: "Check the notification email", description: "That doesn't look like a valid email address.", variant: "destructive" });
       return;
     }
@@ -111,7 +128,7 @@ export default function FormEditor() {
         name,
         slug: formSlug,
         description: description || null,
-        fields: fields as unknown as Json,
+        fields: fields.map((f) => (f.type === "select" ? { ...f, options: cleanOptions(f.options) } : f)) as unknown as Json,
         settings: {
           style,
           notification_email: trimmedNotification || user.email || null
@@ -137,6 +154,7 @@ export default function FormEditor() {
 
         if (error) throw error;
         setSlug(formSlug);
+        setSaved(snapshot(name, formSlug, description, fields, style, notificationEmail));
         toast({ title: "Form Saved", description: "Changes saved successfully" });
       }
     } catch (error) {
@@ -152,27 +170,6 @@ export default function FormEditor() {
     }
   };
 
-  const handleTestSubmit = async (data: Record<string, string | boolean>) => {
-    if (!formId || !user) {
-      toast({ title: "Save First", description: "Save the form to test submissions" });
-      return;
-    }
-
-    try {
-      const { error } = await supabase.from("form_submissions").insert([{
-        form_id: formId,
-        form_name: name,
-        metadata: data as unknown as Json,
-        user_id: user.id,
-      }]);
-
-      if (error) throw error;
-      toast({ title: "Test Submitted", description: "Submission recorded successfully" });
-    } catch (error) {
-      toast({ title: "Error", description: error instanceof Error ? error.message : "Please try again", variant: "destructive" });
-    }
-  };
-
   const getFormLink = (embed = false) => {
     // Priority: Saved Slug > Generated Slug from Name > Form ID
     const finalSlug = slugify(slug) || slugify(name) || formId || id || "";
@@ -183,6 +180,18 @@ export default function FormEditor() {
     const baseUrl = `${window.location.origin}/f/${finalSlug}`;
     return embed ? `${baseUrl}?embed=true` : baseUrl;
   };
+
+  // Identifies this form's own frame: a page can hold several, and other scripts post messages too.
+  const embedId = `boltfy-form-${(formId ?? "").slice(0, 8)}`;
+  const embedCode = `<iframe src="${getFormLink(true)}" id="${embedId}" title="${name.replace(/["<>&]/g, "")}" width="100%" height="600" style="border: none; width: 100%;"></iframe>
+<script>
+  window.addEventListener("message", function (e) {
+    var frame = document.getElementById("${embedId}");
+    if (frame && e.source === frame.contentWindow && e.data && e.data.type === "resize") {
+      frame.style.height = e.data.height + "px";
+    }
+  });
+</script>`;
 
   const copyFormLink = () => {
     navigator.clipboard.writeText(getFormLink());
@@ -231,7 +240,8 @@ export default function FormEditor() {
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => navigate("/forms")}
+              onClick={goBack}
+              aria-label="Back to your forms"
               className="text-muted-foreground hover:text-foreground hover:bg-muted shrink-0"
             >
               <ArrowLeft className="h-5 w-5" />
@@ -365,23 +375,25 @@ export default function FormEditor() {
 
           <TabsContent value="preview">
             <div className="max-w-md mx-auto">
-              <FormPreview
+              <FormView
                 name={name || "Untitled Form"}
                 description={description}
                 fields={fields}
                 style={style}
-                onSubmit={handleTestSubmit}
-                onSelectField={handleSelectField}
+                values={NO_VALUES}
+                onChange={() => undefined}
+                onSubmit={(e) => e.preventDefault()}
+                onSelect={handleSelectField}
               />
-              <p className="text-xs text-slate-500 text-center mt-4">
-                This is a preview. Test submissions will be saved.
+              <p className="text-xs text-muted-foreground text-center mt-4">
+                Click a part of the form to edit it. To try the form out, save it and open its link.
               </p>
             </div>
           </TabsContent>
 
           {!isNew && formId && (
             <TabsContent value="submissions">
-              <FormSubmissions formId={formId} formName={name} />
+              <ResponsesTable formId={formId} fields={fields} />
             </TabsContent>
           )}
 
@@ -422,32 +434,15 @@ export default function FormEditor() {
                       <div className="absolute -inset-1 bg-gradient-to-r from-primary/20 to-indigo-500/20 rounded-lg blur opacity-25 group-hover:opacity-50 transition duration-1000"></div>
                       <div className="relative bg-muted p-4 rounded-lg border border-border">
                         <pre className="text-xs text-foreground overflow-x-auto whitespace-pre-wrap font-mono">
-                          {`<div id="boltfy-form-container" style="width: 100%;">
-  <iframe 
-    src="${getFormLink(true)}" 
-    id="boltfy-form-iframe"
-    width="100%" 
-    height="600px" 
-    frameborder="0" 
-    style="border: none; width: 100%;"
-  >Loading...</iframe>
-  <script>
-    window.addEventListener('message', function(e) {
-      if (e.data.type === 'resize') {
-        const iframe = document.getElementById('boltfy-form-iframe');
-        if (iframe) iframe.style.height = e.data.height + 'px';
-      }
-    }, false);
-  </script>
-</div>`}
+                          {embedCode}
                         </pre>
                         <Button
                           variant="secondary"
                           size="sm"
-                          className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity"
+                          aria-label="Copy the embed code"
+                          className="absolute top-2 right-2"
                           onClick={() => {
-                            const code = `<div id="boltfy-form-container" style="width: 100%;"><iframe src="${getFormLink(true)}" id="boltfy-form-iframe" width="100%" height="600px" frameborder="0" style="border: none; width: 100%;">Loading...</iframe><script>window.addEventListener('message', function(e) { if (e.data.type === 'resize') { const iframe = document.getElementById('boltfy-form-iframe'); if (iframe) iframe.style.height = e.data.height + 'px'; } }, false);</script></div>`;
-                            navigator.clipboard.writeText(code);
+                            navigator.clipboard.writeText(embedCode);
                             toast({ title: "Copied!", description: "Embed code copied to clipboard" });
                           }}
                         >

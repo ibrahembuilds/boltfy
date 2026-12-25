@@ -10,8 +10,13 @@ END $$;
 
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), email text);
+-- Same definition Supabase ships: PostgREST passes the whole token as
+-- request.jwt.claims; the SQL tests set the older request.jwt.claim.sub.
 CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS
-$$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+$$ SELECT coalesce(
+     nullif(current_setting('request.jwt.claim.sub', true), ''),
+     nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'
+   )::uuid $$;
 
 GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
 GRANT SELECT ON auth.users TO service_role;

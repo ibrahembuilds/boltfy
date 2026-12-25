@@ -3,7 +3,8 @@ import { Sidebar } from "./Sidebar";
 import { Button } from "@/components/ui/button";
 import { Menu } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { SEO } from "./SEO";
 import { cn } from "@/lib/utils";
 
 interface LayoutProps {
@@ -13,9 +14,11 @@ interface LayoutProps {
 export function Layout({ children }: LayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const section = useLocation().pathname.split("/")[1] ?? "";
 
   return (
     <div className="min-h-screen bg-background">
+      <SEO title={section.charAt(0).toUpperCase() + section.slice(1)} noIndex />
       <Sidebar
         mobileOpen={mobileMenuOpen}
         onMobileClose={() => setMobileMenuOpen(false)}
@@ -32,6 +35,7 @@ export function Layout({ children }: LayoutProps) {
           <Button
             variant="ghost"
             size="icon"
+            aria-label="Open the menu"
             onClick={() => setMobileMenuOpen(true)}
             className="text-foreground"
           >

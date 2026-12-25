@@ -2,6 +2,8 @@
   RewriteEngine On
   RewriteBase /
   RewriteRule ^index\.html$ - [L]
+  # A file of an older version is really gone: say so instead of sending the home page.
+  RewriteRule ^assets/ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
   RewriteRule . /index.html [L]
@@ -39,6 +41,12 @@
 # Security headers
 <IfModule mod_headers.c>
   Header set X-Content-Type-Options "nosniff"
-  Header set X-Frame-Options "SAMEORIGIN"
-  Header set X-XSS-Protection "1; mode=block"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+  # Public forms (/f/...) are made to be embedded in other websites, so they must
+  # not get this header. The second line carries the mark over the rewrite above.
+  <IfModule mod_setenvif.c>
+    SetEnvIf Request_URI "^/f/" PUBLIC_FORM
+    SetEnvIf REDIRECT_PUBLIC_FORM "." PUBLIC_FORM
+  </IfModule>
+  Header set X-Frame-Options "SAMEORIGIN" env=!PUBLIC_FORM
 </IfModule>

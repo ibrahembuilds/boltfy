@@ -8,10 +8,20 @@ project_id = "lvdqgqnexeiuhmfbnrox"
 # does its own, stronger check:
 #   send-email      "form-notification" is anonymous by design and is limited to
 #                   one email per stored submission; "send-campaign" and
-#                   "test-campaign" call auth.getUser() on the caller's token.
+#                   "test-campaign" call auth.getUser() on the caller's token;
+#                   "process-queue" requires CRON_SECRET.
 #   delete-account  calls auth.getUser() and requires the caller's own email.
+#   unsubscribe     called by mail providers, which have no key at all; acts only
+#                   on the secret token in the link.
+#   email-webhook   called by useSend; checks the webhook signature.
 [functions.send-email]
 verify_jwt = false
 
 [functions.delete-account]
+verify_jwt = false
+
+[functions.unsubscribe]
+verify_jwt = false
+
+[functions.email-webhook]
 verify_jwt = false

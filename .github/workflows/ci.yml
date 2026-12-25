@@ -63,3 +63,57 @@ jobs:
 
       - name: Migrations + RLS/RPC tests
         run: supabase/tests/run.sh
+
+  # The real edge functions on a real PostgREST and Postgres, with a stand-in
+  # for useSend. PostgREST changed how it treats filters on updates in 14.4, so
+  # both sides of that change are covered.
+  functions:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgrest: ["v12.2.3", "v14.4"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      POSTGREST_VERSION: ${{ matrix.postgrest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install psql and PostgREST
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client
+          for name in linux-static-x86-64 linux-static-x64; do
+            url="https://github.com/PostgREST/postgrest/releases/download/$POSTGREST_VERSION/postgrest-$POSTGREST_VERSION-$name.tar.xz"
+            if curl -fsSL "$url" -o /tmp/postgrest.tar.xz; then break; fi
+          done
+          mkdir -p "$HOME/bin" && tar -xJf /tmp/postgrest.tar.xz -C "$HOME/bin"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Type-check the functions
+        run: deno check --no-config --no-lock --node-modules-dir=none --import-map=supabase/tests/functions/importmap.json supabase/functions/*/index.ts supabase/tests/functions/host.ts
+
+      - name: End-to-end tests
+        run: npm run test:functions

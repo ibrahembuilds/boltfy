@@ -3,6 +3,9 @@ import { ArrowLeft, Shield, Mail, Lock, Database, Eye, Users, Trash2, Download, 
 import { SEO } from "@/components/layout/SEO";
 import { Footer } from "@/components/layout/Footer";
 import { BrandLogo } from "@/components/layout/BrandLogo";
+import { SITE_URL, SUPPORT_EMAIL } from "@/lib/site";
+
+const SITE_HOST = SITE_URL.replace(/^https?:\/\//, "");
 
 export default function PrivacyPolicy() {
     return (
@@ -41,7 +44,7 @@ export default function PrivacyPolicy() {
                         <p className="text-muted-foreground text-lg">
                             Your privacy is important to us. This policy explains how Boltfy handles your data.
                         </p>
-                        <p className="text-sm text-muted-foreground mt-2">Last updated: December 30, 2024</p>
+                        <p className="text-sm text-muted-foreground mt-2">Last updated: December 25, 2026</p>
                     </div>
 
                     {/* Quick Overview */}
@@ -59,21 +62,21 @@ export default function PrivacyPolicy() {
                                 <Lock className="h-5 w-5 text-primary mt-0.5" />
                                 <div>
                                     <p className="font-medium text-foreground text-sm">How we protect it</p>
-                                    <p className="text-muted-foreground text-sm">Industry-standard encryption and security</p>
+                                    <p className="text-muted-foreground text-sm">Encrypted connections, and access rules in the database</p>
                                 </div>
                             </div>
                             <div className="flex items-start gap-3">
                                 <Users className="h-5 w-5 text-primary mt-0.5" />
                                 <div>
                                     <p className="font-medium text-foreground text-sm">Who we share with</p>
-                                    <p className="text-muted-foreground text-sm">No one - we never sell your data</p>
+                                    <p className="text-muted-foreground text-sm">Only the services that run Boltfy. We never sell your data</p>
                                 </div>
                             </div>
                             <div className="flex items-start gap-3">
                                 <Trash2 className="h-5 w-5 text-primary mt-0.5" />
                                 <div>
                                     <p className="font-medium text-foreground text-sm">Your rights</p>
-                                    <p className="text-muted-foreground text-sm">Access, export, or delete your data anytime</p>
+                                    <p className="text-muted-foreground text-sm">Export your data, or delete your account in Settings</p>
                                 </div>
                             </div>
                         </div>
@@ -89,7 +92,7 @@ export default function PrivacyPolicy() {
                             <p className="text-muted-foreground leading-relaxed">
                                 Welcome to Boltfy ("we," "our," or "us"). We are a form building platform that allows users to create forms,
                                 collect responses, and analyze data. This Privacy Policy explains how we collect, use, disclose, and safeguard
-                                your information when you use our website and services at <strong>boltfy.io</strong>.
+                                your information when you use our website and services at <strong>{SITE_HOST}</strong>.
                             </p>
                             <p className="text-muted-foreground leading-relaxed">
                                 By using Boltfy, you agree to the collection and use of information in accordance with this policy.
@@ -137,8 +140,8 @@ export default function PrivacyPolicy() {
                                         <h3 className="font-semibold text-foreground">Usage Information</h3>
                                     </div>
                                     <ul className="list-disc pl-10 space-y-1 text-muted-foreground text-sm">
-                                        <li>How you interact with our service</li>
-                                        <li>Features you use and pages you visit</li>
+                                        <li>Pages you visit on our website, counted without cookies</li>
+                                        <li>Not on the forms our customers publish</li>
                                         <li>Device and browser information</li>
                                     </ul>
                                 </div>
@@ -192,8 +195,8 @@ export default function PrivacyPolicy() {
                             <ul className="list-disc pl-6 space-y-2 text-muted-foreground mt-4">
                                 <li>All data is encrypted in transit using TLS/SSL</li>
                                 <li>Passwords are hashed using secure algorithms</li>
-                                <li>Database access is restricted and monitored</li>
-                                <li>Regular security audits and updates</li>
+                                <li>The database lets each account read only its own forms, responses and subscribers</li>
+                                <li>Changes to accounts' data are recorded in an audit log</li>
                             </ul>
                         </section>
 
@@ -209,7 +212,7 @@ export default function PrivacyPolicy() {
                                 We may share information only in the following limited circumstances:
                             </p>
                             <ul className="list-disc pl-6 space-y-2 text-muted-foreground mt-4">
-                                <li><strong>Service Providers:</strong> We use trusted third-party services (hosting, email delivery) that process data on our behalf</li>
+                                <li><strong>Service Providers:</strong> Supabase (database and sign-in), useSend and, behind it, Amazon Web Services (email delivery), the company that hosts this website, and Google Analytics and Vercel Web Analytics (page counts)</li>
                                 <li><strong>Legal Requirements:</strong> When required by law or to protect our rights</li>
                                 <li><strong>With Your Consent:</strong> When you explicitly authorize us to share information</li>
                             </ul>
@@ -253,8 +256,8 @@ export default function PrivacyPolicy() {
                                 Cookies
                             </h2>
                             <p className="text-muted-foreground leading-relaxed">
-                                We use essential cookies to keep you logged in and remember your preferences.
-                                We do not use tracking cookies or sell cookie data to advertisers.
+                                We store what is needed to keep you signed in and to remember your preferences in your browser.
+                                We do not use tracking cookies. Google Analytics runs with its cookies switched off.
                             </p>
                         </section>
 
@@ -268,8 +271,8 @@ export default function PrivacyPolicy() {
                             </p>
                             <div className="bg-muted/30 rounded-lg p-6 border border-border mt-4">
                                 <p className="text-foreground font-medium">Boltfy Support</p>
-                                <p className="text-muted-foreground">Email: <a href="mailto:support@boltfy.io" className="text-primary hover:underline">support@boltfy.io</a></p>
-                                <p className="text-muted-foreground">Website: <a href="https://boltfy.io" className="text-primary hover:underline">boltfy.io</a></p>
+                                <p className="text-muted-foreground">Email: <a href={`mailto:${SUPPORT_EMAIL}`} className="text-primary hover:underline">{SUPPORT_EMAIL}</a></p>
+                                <p className="text-muted-foreground">Website: <a href={SITE_URL} className="text-primary hover:underline">{SITE_HOST}</a></p>
                             </div>
                         </section>
                     </div>

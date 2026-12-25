@@ -3,12 +3,13 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Suspense, lazy } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { Analytics } from "@vercel/analytics/react";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { isPrivatePath } from "@/lib/site";
 
 // Pages: each is its own chunk, fetched on first visit (a single 1.5 MB bundle made every
 // visitor, including someone opening a public form, download the entire dashboard).
@@ -23,6 +24,7 @@ const FormEditor = lazy(() => import("./pages/FormEditor"));
 const Settings = lazy(() => import("./pages/Settings"));
 const PublicForm = lazy(() => import("./pages/PublicForm"));
 const Unsubscribe = lazy(() => import("./pages/Unsubscribe"));
+const ConfirmSubscription = lazy(() => import("./pages/ConfirmSubscription"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
 const TermsOfService = lazy(() => import("./pages/TermsOfService"));
 const Subscribers = lazy(() => import("./pages/Subscribers"));
@@ -46,6 +48,7 @@ const queryClient = new QueryClient({
 
 function AuthRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
+  const from = (useLocation().state as { from?: { pathname: string; search: string } } | null)?.from;
 
   if (loading) {
     return (
@@ -56,7 +59,8 @@ function AuthRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (user) {
-    return <Navigate to="/dashboard" replace />;
+    // Back to the page that asked for a sign-in.
+    return <Navigate to={from ? from.pathname + from.search : "/dashboard"} replace />;
   }
 
   return <>{children}</>;
@@ -80,6 +84,7 @@ function AppRoutes() {
       {/* Public Form - Shareable Link */}
       <Route path="/f/:slug" element={<PublicForm />} />
       <Route path="/unsubscribe" element={<Unsubscribe />} />
+      <Route path="/confirm" element={<ConfirmSubscription />} />
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/terms" element={<TermsOfService />} />
       <Route path="/contact" element={<Contact />} />
@@ -215,7 +220,13 @@ const App = () => (
             <AppRoutes />
           </ErrorBoundary>
         </BrowserRouter>
-        <Analytics />
+        {/* Customers' forms and personal links are not reported, other pages without what follows the "?". */}
+        <Analytics
+          beforeSend={(event) => {
+            const url = new URL(event.url);
+            return isPrivatePath(url.pathname) ? null : { ...event, url: url.origin + url.pathname };
+          }}
+        />
       </TooltipProvider>
     </AuthProvider>
   </QueryClientProvider>

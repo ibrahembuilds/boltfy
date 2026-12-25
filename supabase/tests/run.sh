@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Applies every migration to a throw-away database and runs platform.test.sql.
+# Applies every migration to a throw-away database and runs the *.test.sql files.
 #
 #   PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=postgres supabase/tests/run.sh
 #
@@ -17,7 +17,10 @@ for f in $(ls "$HERE"/../migrations/*.sql | sort); do
   psql -d "$DB" -f "$f" 2>&1 | grep -v '^NOTICE' || true
   [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "migration failed: $f"; exit 1; }
 done
-echo ">> running platform.test.sql"
-psql -d "$DB" -f "$HERE/platform.test.sql" 2>&1 | grep -E '^(psql:|ERROR|FAIL|.*NOTICE:  (ok|FAIL))' | sed 's/^psql:[^ ]* //; s/NOTICE:  //'
-test "${PIPESTATUS[0]}" -eq 0
+# One database, in this order: delivery.test.sql builds on the first one's fixtures.
+for t in platform delivery; do
+  echo ">> running $t.test.sql"
+  psql -d "$DB" -f "$HERE/$t.test.sql" 2>&1 | grep -E '^(psql:|ERROR|FAIL|.*NOTICE:  (ok|FAIL))' | sed 's/^psql:[^ ]* //; s/NOTICE:  //'
+  test "${PIPESTATUS[0]}" -eq 0
+done
 echo "== all database tests passed =="

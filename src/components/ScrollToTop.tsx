@@ -1,21 +1,14 @@
 import { useEffect } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 
-/**
- * ScrollToTop component that scrolls the window to the top
- * whenever the route/pathname changes.
- */
+/** A new page starts at the top. Going back does not: the browser puts you where you were. */
 export function ScrollToTop() {
     const { pathname } = useLocation();
+    const navigation = useNavigationType();
 
     useEffect(() => {
-        // Scroll to top when route changes
-        window.scrollTo({
-            top: 0,
-            left: 0,
-            behavior: "instant" // Use instant for immediate scroll on navigation
-        });
-    }, [pathname]);
+        if (navigation !== "POP") window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    }, [pathname, navigation]);
 
     return null;
 }

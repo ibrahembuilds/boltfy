@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Layout } from "@/components/layout/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,10 +8,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
-import { Plus, FileText, Inbox, Loader2, Trash2, Eye, Database, Edit, Link2, Copy, ExternalLink, Bell, Clock, Users } from "lucide-react";
+import { Plus, FileText, Loader2, Trash2, Database, Edit, Link2, Copy, ExternalLink, Clock, Users } from "lucide-react";
 import { format } from "date-fns";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ResponsesTable } from "@/components/forms/ResponsesTable";
 import type { Json } from "@/integrations/supabase/types";
 
 interface CustomForm {
@@ -37,50 +39,68 @@ export default function Forms() {
   const { toast } = useToast();
   const { user } = useAuth();
   const [forms, setForms] = useState<CustomForm[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
-  const [seenSubmissions, setSeenSubmissions] = useState<Set<string>>(new Set());
-  // `submissions` below is only the latest 100; this is the real total.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get("tab") === "responses" ? "responses" : "forms";
+  const [unseen, setUnseen] = useState(0);
+  // Goes up when a response comes in while the page is open, to reload the table.
+  const [arrivals, setArrivals] = useState(0);
+  const [alsoResponses, setAlsoResponses] = useState(false);
   const [totalResponses, setTotalResponses] = useState(0);
 
   const fetchData = useCallback(async () => {
     if (!user) return;
     setLoading(true);
 
-    const [formsRes, subsRes, countsRes] = await Promise.all([
+    // "New" means: arrived since this browser last showed the responses.
+    const seenKey = `responses_seen_${user.id}`;
+    let since: string | null = null;
+    try {
+      since = localStorage.getItem(seenKey);
+      if (!since) localStorage.setItem(seenKey, new Date().toISOString());
+    } catch {
+      /* storage blocked: no badge */
+    }
+
+    const [formsRes, countsRes, totalRes, unseenRes] = await Promise.all([
       supabase.from("custom_forms").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
-      supabase.from("form_submissions").select("*").eq("user_id", user.id).order("created_at", { ascending: false }).limit(100),
       supabase.rpc("get_form_submission_counts"),
+      supabase.from("form_submissions").select("id", { count: "exact", head: true }).eq("user_id", user.id),
+      since
+        ? supabase.from("form_submissions").select("id", { count: "exact", head: true }).eq("user_id", user.id).gt("created_at", since)
+        : null,
     ]);
 
-    // Real per-form totals from the database, not a count of the 100 rows we happen to have loaded.
+    // Real per-form totals from the database, not a count of the rows we happen to have loaded.
     const counts = new Map<string, number>();
     (countsRes.data ?? []).forEach((c) => counts.set(c.form_id, Number(c.submissions)));
 
     if (formsRes.data) {
       setForms(formsRes.data.map((form) => ({ ...form, submission_count: counts.get(form.id) ?? 0 })));
     }
-    if (subsRes.data) {
-      setSubmissions(subsRes.data);
+    if (formsRes.error) {
+      toast({ title: "Could not load your forms", description: "Please try again.", variant: "destructive" });
     }
-    setTotalResponses([...counts.values()].reduce((sum, n) => sum + n, 0));
+    setUnseen(unseenRes?.count ?? 0);
+    setTotalResponses(totalRes.count ?? 0); // also counts responses to forms that are gone
 
     setLoading(false);
-  }, [user]);
+  }, [user, toast]);
 
   useEffect(() => {
-    if (user) {
-      fetchData();
-      try {
-        const seen = localStorage.getItem(`seen_submissions_${user.id}`);
-        if (seen) {
-          setSeenSubmissions(new Set(JSON.parse(seen)));
-        }
-      } catch {
-        // corrupted/blocked storage must not break the page
-      }
+    fetchData();
+  }, [fetchData]);
+
+  // Looking at the responses makes them seen.
+  useEffect(() => {
+    if (!user || tab !== "responses") return;
+    setUnseen(0);
+    try {
+      localStorage.setItem(`responses_seen_${user.id}`, new Date().toISOString());
+    } catch {
+      /* storage blocked */
     }
-  }, [user, fetchData]);
+  }, [user, tab, arrivals, loading]);
 
   useEffect(() => {
     if (!user) return;
@@ -97,7 +117,8 @@ export default function Forms() {
         },
         (payload) => {
           const newSubmission = payload.new as Submission;
-          setSubmissions((prev) => [newSubmission, ...prev]);
+          setUnseen((n) => n + 1);
+          setArrivals((n) => n + 1);
           setTotalResponses((n) => n + 1);
           setForms((prev) =>
             prev.map((f) =>
@@ -118,23 +139,27 @@ export default function Forms() {
     };
   }, [user, toast]);
 
-  const handleDelete = async (formId: string) => {
-    const { error } = await supabase.from("custom_forms").delete().eq("id", formId);
-    if (error) {
-      toast({ title: "Error", description: "Failed to delete form", variant: "destructive" });
-    } else {
-      toast({ title: "Deleted", description: "Form deleted successfully" });
-      fetchData();
+  const handleDelete = async (form: CustomForm) => {
+    // Responses first: once the form is gone they no longer say which form they belonged to.
+    if (alsoResponses) {
+      const { error } = await supabase.from("form_submissions").delete().eq("form_id", form.id);
+      if (error) {
+        toast({ title: "Nothing was deleted", description: "The responses could not be deleted. Please try again.", variant: "destructive" });
+        return;
+      }
     }
+    const { error } = await supabase.from("custom_forms").delete().eq("id", form.id);
+    if (error) {
+      toast({ title: "Could not delete the form", description: "Please try again.", variant: "destructive" });
+    } else {
+      toast({ title: "Form deleted", description: alsoResponses ? "Its responses are deleted too." : undefined });
+    }
+    setArrivals((n) => n + 1);
+    fetchData();
   };
 
   const getFieldCount = (fields: Json): number => {
     return Array.isArray(fields) ? fields.length : 0;
-  };
-
-  const getSubmissionPreview = (metadata: Json): Record<string, string> => {
-    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return {};
-    return metadata as Record<string, string>;
   };
 
   const copyFormLink = (form: CustomForm) => {
@@ -149,16 +174,6 @@ export default function Forms() {
   const getFormLink = (form: CustomForm) => {
     return `${window.location.origin}/f/${form.slug || form.id}`;
   };
-
-  const markAsSeen = (submissionId: string) => {
-    if (!user) return;
-    const newSeen = new Set(seenSubmissions);
-    newSeen.add(submissionId);
-    setSeenSubmissions(newSeen);
-    localStorage.setItem(`seen_submissions_${user.id}`, JSON.stringify([...newSeen]));
-  };
-
-  const newSubmissionsCount = submissions.filter(s => !seenSubmissions.has(s.id)).length;
 
   if (loading) {
     return (
@@ -190,18 +205,22 @@ export default function Forms() {
           </Button>
         </div>
 
-        <Tabs defaultValue="forms" className="space-y-4 sm:space-y-6">
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setSearchParams(value === "responses" ? { tab: "responses" } : {}, { replace: true })}
+          className="space-y-4 sm:space-y-6"
+        >
           <TabsList className="bg-muted border border-border w-full sm:w-auto overflow-x-auto">
             <TabsTrigger value="forms" className="gap-1 sm:gap-2 text-xs sm:text-sm data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
               <FileText className="h-4 w-4" />
               <span>Forms ({forms.length})</span>
             </TabsTrigger>
-            <TabsTrigger value="submissions" className="gap-1 sm:gap-2 text-xs sm:text-sm relative data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+            <TabsTrigger value="responses" className="gap-1 sm:gap-2 text-xs sm:text-sm relative data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
               <Database className="h-4 w-4" />
               <span>Responses ({totalResponses})</span>
-              {newSubmissionsCount > 0 && (
-                <span className="absolute -top-1 -right-1 h-5 w-5 bg-destructive text-destructive-foreground text-xs rounded-full flex items-center justify-center">
-                  {newSubmissionsCount}
+              {unseen > 0 && (
+                <span className="absolute -top-1 -right-1 h-5 min-w-5 px-1 bg-destructive text-destructive-foreground text-xs rounded-full flex items-center justify-center">
+                  {unseen > 99 ? "99+" : unseen}
                 </span>
               )}
             </TabsTrigger>
@@ -247,23 +266,32 @@ export default function Forms() {
                             </CardDescription>
                           )}
                         </div>
-                        <AlertDialog>
+                        <AlertDialog onOpenChange={() => setAlsoResponses(false)}>
                           <AlertDialogTrigger asChild>
-                            <Button variant="ghost" size="icon" className="opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 hover:bg-red-500/10">
+                            <Button variant="ghost" size="icon" aria-label={`Delete ${form.name}`} className="text-muted-foreground hover:text-destructive hover:bg-destructive/10">
                               <Trash2 className="h-4 w-4" />
                             </Button>
                           </AlertDialogTrigger>
-                          <AlertDialogContent className="bg-slate-900 border-white/10">
+                          <AlertDialogContent>
                             <AlertDialogHeader>
-                              <AlertDialogTitle className="text-white">Delete form?</AlertDialogTitle>
-                              <AlertDialogDescription className="text-slate-400">
-                                This will permanently delete "{form.name}" and all its responses.
+                              <AlertDialogTitle>Delete “{form.name}”?</AlertDialogTitle>
+                              <AlertDialogDescription>
+                                The form and its link stop working at once. This cannot be undone. People who joined your subscribers stay there.
                               </AlertDialogDescription>
                             </AlertDialogHeader>
+                            {!!form.submission_count && (
+                              <label className="flex items-start gap-3 text-sm text-foreground">
+                                <Checkbox checked={alsoResponses} onCheckedChange={(on) => setAlsoResponses(on === true)} className="mt-0.5" />
+                                <span>
+                                  Also delete its {form.submission_count === 1 ? "response" : `${form.submission_count.toLocaleString()} responses`}.
+                                  Otherwise you can still find them under Responses.
+                                </span>
+                              </label>
+                            )}
                             <AlertDialogFooter>
-                              <AlertDialogCancel className="bg-slate-800 border-white/10 text-white hover:bg-slate-700">Cancel</AlertDialogCancel>
-                              <AlertDialogAction onClick={() => handleDelete(form.id)} className="bg-red-500 hover:bg-red-600">
-                                Delete
+                              <AlertDialogCancel>Cancel</AlertDialogCancel>
+                              <AlertDialogAction onClick={() => handleDelete(form)} className="bg-destructive hover:bg-destructive/90">
+                                {alsoResponses ? "Delete form and responses" : "Delete form"}
                               </AlertDialogAction>
                             </AlertDialogFooter>
                           </AlertDialogContent>
@@ -291,12 +319,14 @@ export default function Forms() {
                           <Input
                             value={getFormLink(form)}
                             readOnly
+                            aria-label={`Link to ${form.name}`}
                             className="text-xs h-8 bg-background border-border text-foreground"
                           />
                           <Button
                             variant="outline"
                             size="sm"
                             className="h-8 shrink-0 border-border text-muted-foreground hover:text-foreground"
+                            aria-label={`Copy the link to ${form.name}`}
                             onClick={() => copyFormLink(form)}
                           >
                             <Copy className="h-3 w-3" />
@@ -305,6 +335,7 @@ export default function Forms() {
                             variant="outline"
                             size="sm"
                             className="h-8 shrink-0 border-border text-muted-foreground hover:text-foreground"
+                            aria-label={`Open ${form.name}`}
                             onClick={() => window.open(getFormLink(form), '_blank')}
                           >
                             <ExternalLink className="h-3 w-3" />
@@ -334,79 +365,8 @@ export default function Forms() {
             )}
           </TabsContent>
 
-          <TabsContent value="submissions" className="animate-fade-in">
-            {submissions.length === 0 ? (
-              <Card className="bg-card border-border border-dashed border-2">
-                <CardContent className="flex flex-col items-center justify-center py-16">
-                  <div className="h-20 w-20 rounded-full bg-muted flex items-center justify-center mb-6">
-                    <Inbox className="h-10 w-10 text-muted-foreground" />
-                  </div>
-                  <h3 className="text-xl font-medium text-foreground mb-2">No responses yet</h3>
-                  <p className="text-muted-foreground text-sm text-center max-w-sm">
-                    Share your forms to start receiving responses
-                  </p>
-                </CardContent>
-              </Card>
-            ) : (
-              <div className="space-y-4">
-                {submissions.map((submission) => {
-                  const form = forms.find((f) => f.id === submission.form_id);
-                  const isNew = !seenSubmissions.has(submission.id);
-                  const data = getSubmissionPreview(submission.metadata);
-
-                  return (
-                    <Card
-                      key={submission.id}
-                      className={`bg-card border-border transition-all cursor-pointer hover:border-primary/50 shadow-sm ${isNew ? 'ring-1 ring-primary/50 bg-primary/5' : ''}`}
-                      onClick={() => markAsSeen(submission.id)}
-                    >
-                      <CardContent className="p-5">
-                        <div className="flex items-center justify-between mb-4">
-                          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 flex-wrap">
-                            {isNew && (
-                              <Badge className="bg-primary text-primary-foreground w-fit">New</Badge>
-                            )}
-                            <Badge variant="secondary" className="bg-muted text-muted-foreground border-border w-fit">
-                              {form?.name || submission.form_name || "Unknown Form"}
-                            </Badge>
-                            <span className="text-xs sm:text-sm text-muted-foreground flex items-center gap-1">
-                              <Clock className="h-3 w-3" />
-                              {format(new Date(submission.created_at), "MMM d, yyyy 'at' HH:mm")}
-                            </span>
-                          </div>
-                          {form && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={(e) => { e.stopPropagation(); navigate(`/forms/${form.id}`); }}
-                              className="text-muted-foreground hover:text-foreground"
-                            >
-                              <Eye className="h-4 w-4 mr-1" />
-                              View Form
-                            </Button>
-                          )}
-                        </div>
-
-                        {/* Response Data */}
-                        <div className="bg-muted/30 rounded-xl p-4 space-y-2 border border-border">
-                          {Object.entries(data).slice(0, 5).map(([key, value]) => (
-                            <div key={key} className="flex flex-col sm:flex-row sm:items-center gap-1">
-                              <span className="text-xs font-semibold text-muted-foreground tracking-tight capitalize min-w-[120px]">
-                                {key.replace(/_/g, ' ')}:
-                              </span>
-                              <span className="text-sm text-foreground">{String(value)}</span>
-                            </div>
-                          ))}
-                          {Object.keys(data).length > 5 && (
-                            <p className="text-xs text-muted-foreground">+{Object.keys(data).length - 5} more fields</p>
-                          )}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
+          <TabsContent value="responses" className="animate-fade-in">
+            <ResponsesTable refresh={arrivals} />
           </TabsContent>
         </Tabs>
       </div>
