@@ -212,7 +212,7 @@ export default function PrivacyPolicy() {
                                 We may share information only in the following limited circumstances:
                             </p>
                             <ul className="list-disc pl-6 space-y-2 text-muted-foreground mt-4">
-                                <li><strong>Service Providers:</strong> Supabase (database and sign-in), Resend (email delivery), the company that hosts this website, and Google Analytics and Vercel Web Analytics (page counts)</li>
+                                <li><strong>Service Providers:</strong> Supabase (database and sign-in), useSend and, behind it, Amazon Web Services (email delivery), the company that hosts this website, and Google Analytics and Vercel Web Analytics (page counts)</li>
                                 <li><strong>Legal Requirements:</strong> When required by law or to protect our rights</li>
                                 <li><strong>With Your Consent:</strong> When you explicitly authorize us to share information</li>
                             </ul>

@@ -1,7 +1,7 @@
 /**
  * Client for the `send-email` Supabase Edge Function.
  *
- * The browser never sees the Resend key, never chooses recipients and never
+ * The browser never sees the useSend key, never chooses recipients and never
  * supplies HTML for delivery to other people: campaigns are sent by id (the
  * server loads the campaign and the sender's own active subscribers), and
  * form notifications are sent by submission id (the server loads the stored
@@ -14,6 +14,12 @@ export interface SendResult {
     /** True when the server has no email provider key: nothing was really delivered. */
     dryRun?: boolean;
     error?: string;
+}
+
+export interface TestSendResult extends SendResult {
+    sentTo?: string;
+    /** Accepted, but not handed to the mail network yet when the server stopped looking. */
+    waiting?: boolean;
 }
 
 export interface CampaignSendResult extends SendResult {
@@ -70,7 +76,7 @@ export const emailService = {
     },
 
     /** Send a preview to the signed-in user's own login address. */
-    sendTestCampaign(subject: string, content: string): Promise<SendResult & { sentTo?: string }> {
+    sendTestCampaign(subject: string, content: string): Promise<TestSendResult> {
         return invoke({ action: "test-campaign", subject, content });
     },
 

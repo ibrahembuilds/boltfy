@@ -5,10 +5,15 @@
 //   /auth/v1       -> a minimal sign-in service (passwords are not checked)
 //   /functions/v1  -> the real edge functions, on Deno (host.ts)
 //
-// plus a stand-in for Resend that enforces the rules that matter for us, taken
-// from Resend's documentation: a batch is refused as a whole when one address is
-// invalid (unless x-batch-validation: permissive), and an Idempotency-Key that is
-// reused with a different body is refused with 409 invalid_idempotent_request.
+// plus a stand-in for useSend that behaves like the real one where it matters
+// for us (read from its source, https://github.com/usesend/useSend):
+//   - a request is only put in a queue; an email that cannot be sent afterwards
+//     (limit reached, address suppressed or malformed) still got an id
+//   - an email that could not be stored is missing from the answer
+//   - an Idempotency-Key reused with another body: 409, and the same code while
+//     the first request is still running
+//   - the hosted version answers 429 after 2 requests in one second
+//   - a "Sending" key may only send
 //
 // Not a security boundary and not for production.
 import { createHmac, createHash, randomUUID } from "node:crypto";
@@ -49,67 +54,92 @@ const listen = (server, port) => new Promise((ok) => server.listen(port, "127.0.
 
 const VALID = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/;
 
-/** The Resend stand-in. `sent` is every email it accepted; `fail(...)` queues errors. */
-export class FakeResend {
-  sent = [];
-  requests = [];
-  failures = [];
-  keys = new Map();
-  /**
-   * Answer the next request(s) with an error, one per argument.
-   * `afterAccepting`: deliver, then lose the reply. `pass`: let this one through.
-   */
-  fail(...errors) {
-    this.failures.push(...errors);
+const apiError = (code, message) => ({ error: { code, message } });
+
+/** The useSend stand-in. `sent` is every email that really went out; `fail(...)` queues errors. */
+export class FakeUseSend {
+  constructor() {
+    this.reset();
   }
   reset() {
     this.sent = [];
     this.requests = [];
     this.failures = [];
-    this.keys.clear();
+    this.emails = new Map();
+    this.keys = new Map();
+    this.suppressed = new Set();
+    /** How many emails the account may still send, and what it says after that. */
+    this.quota = Infinity;
+    this.reason = "EMAIL_DAILY_LIMIT_REACHED";
+    /** Position of an email in the next batch that cannot be stored. */
+    this.loseAt = null;
+    this.sendingKey = false;
+    this.requestsPerSecond = Infinity;
+    this.window = { from: 0, count: 0 };
+    this.refused = 0;
+  }
+  /**
+   * Answer the next sending request(s) with an error, one per argument.
+   * `afterAccepting`: take the emails, then lose the reply. `pass`: let this one through.
+   */
+  fail(...errors) {
+    this.failures.push(...errors);
   }
   deliveriesTo(address) {
-    return this.sent.filter((e) => e.to.includes(address)).length;
+    return this.sent.filter((e) => e.to === address).length;
   }
-  accept(mails) {
-    return mails.map((m) => {
-      const id = randomUUID();
-      this.sent.push({ ...m, id });
-      return { id };
-    });
+  event(email, status, data) {
+    email.emailEvents.push({ emailId: email.id, status, data, createdAt: new Date().toISOString() });
+  }
+  accept(mail) {
+    const email = { ...mail, id: `c${randomUUID().replaceAll("-", "").slice(0, 24)}`, emailEvents: [] };
+    this.emails.set(email.id, email);
+    if (this.suppressed.has(email.to)) this.event(email, "SUPPRESSED", { error: "All TO recipients are suppressed. No emails to send." });
+    else if (this.quota <= 0) this.event(email, "FAILED", { error: "Email sending limit reached", reason: this.reason, limit: 100 });
+    else if (!VALID.test(email.to)) this.event(email, "FAILED", { error: "BadRequestException: Local address contains control or whitespace" });
+    else {
+      this.quota--;
+      this.sent.push(email);
+      this.event(email, "SENT", {});
+    }
+    return { emailId: email.id };
   }
   async handle(req, res) {
     const raw = await readBody(req);
+    const second = Math.floor(Date.now() / 1000);
+    if (this.window.from !== second) this.window = { from: second, count: 0 };
+    if (++this.window.count > this.requestsPerSecond) {
+      this.refused++;
+      return reply(res, 429, apiError("RATE_LIMITED", "Rate limit exceeded. Try again in 1 seconds."), { "retry-after": "1" });
+    }
+    if (req.headers.authorization !== "Bearer us_test_key") return reply(res, 403, apiError("FORBIDDEN", "Invalid API token"));
+    if (req.method === "GET") {
+      if (this.sendingKey) return reply(res, 403, apiError("FORBIDDEN", "SENDING API keys can only send email via POST /emails or POST /emails/batch."));
+      const email = this.emails.get(req.url.match(/^\/api\/v1\/emails\/(\w+)$/)?.[1]);
+      return email ? reply(res, 200, email) : reply(res, 404, apiError("NOT_FOUND", "Email not found"));
+    }
+
     const body = JSON.parse(raw.toString() || "null");
     const key = req.headers["idempotency-key"];
     this.requests.push({ path: req.url, key, headers: req.headers, body });
-
     const failure = this.failures.shift();
-    if (failure && !failure.afterAccepting && !failure.pass) return reply(res, failure.status, failure.body ?? { name: "application_error", message: "Injected failure" });
+    if (failure && !failure.afterAccepting && !failure.pass) return reply(res, failure.status, failure.body ?? apiError("INTERNAL_SERVER_ERROR", "Injected failure"));
 
     const hash = createHash("sha256").update(raw).digest("hex");
-    if (key && this.keys.has(key)) {
-      const before = this.keys.get(key);
-      if (before.hash !== hash) {
-        return reply(res, 409, { name: "invalid_idempotent_request", message: "This idempotency key was used with a different payload." });
-      }
-      return reply(res, 200, before.response);
-    }
+    const before = key && this.keys.get(key);
+    if (before && before.hash !== hash) return reply(res, 409, apiError("NOT_UNIQUE", "Idempotency-Key already used with a different payload"));
+    if (before) return reply(res, 200, before.response);
 
     const list = Array.isArray(body) ? body : [body];
-    const bad = list.map((m, i) => [i, m.to?.every((a) => VALID.test(a))]).filter(([, ok]) => !ok);
-    let response;
-    if (bad.length && req.headers["x-batch-validation"] !== "permissive") {
-      return reply(res, 422, { name: "validation_error", message: "Invalid `to` field." });
-    } else if (Array.isArray(body)) {
-      const good = list.filter((_, i) => !bad.some(([b]) => b === i));
-      response = { data: this.accept(good) };
-      if (req.headers["x-batch-validation"] === "permissive") response.errors = bad.map(([index]) => ({ index, message: "Invalid `to` field." }));
-    } else {
-      response = this.accept(list)[0];
+    if (list.length > 100 || !list.every((m) => m?.to && m.from && m.subject && (m.html || m.text) && !("reply_to" in m) && !("tags" in m))) {
+      return reply(res, 400, { success: false, error: { name: "ZodError", issues: [{ message: "Invalid request" }] } });
     }
+    const lost = this.loseAt;
+    this.loseAt = null;
+    const ids = list.filter((_, i) => i !== lost).map((m) => this.accept(m));
+    const response = Array.isArray(body) ? { data: ids } : ids[0];
     if (key) this.keys.set(key, { hash, response });
-    if (failure?.afterAccepting) return reply(res, failure.status ?? 502, { message: "Lost reply" });
+    if (failure?.afterAccepting) return reply(res, failure.status ?? 502, "Lost reply");
     reply(res, 200, response);
   }
 }
@@ -163,7 +193,7 @@ async function waitFor(check, what, ms = 60_000) {
  */
 export async function startStack({ db = "boltfy_functions", basePort = 24400, functionEnv = {}, staticDir, quiet = true } = {}) {
   const env = psqlEnv();
-  const [gatewayPort, restPort, functionsPort, resendPort] = [0, 1, 2, 3].map((i) => basePort + i);
+  const [gatewayPort, restPort, functionsPort, mailPort] = [0, 1, 2, 3].map((i) => basePort + i);
   const url = `http://127.0.0.1:${gatewayPort}`;
   const children = [];
   const log = [];
@@ -180,12 +210,12 @@ export async function startStack({ db = "boltfy_functions", basePort = 24400, fu
     return child;
   };
 
-  const resend = new FakeResend();
-  const resendServer = createServer((req, res) => resend.handle(req, res).catch((e) => reply(res, 500, { message: String(e) })));
+  const mail = new FakeUseSend();
+  const mailServer = createServer((req, res) => mail.handle(req, res).catch((e) => reply(res, 500, apiError("INTERNAL_SERVER_ERROR", String(e)))));
   // psql runs synchronously below and can block this process for longer than
   // Node keeps idle connections open (5 s), which would look like a lost reply.
-  resendServer.keepAliveTimeout = 600_000;
-  await listen(resendServer, resendPort);
+  mailServer.keepAliveTimeout = 600_000;
+  await listen(mailServer, mailPort);
 
   const conf = join(mkdtempSync(join(tmpdir(), "boltfy-pgrst-")), "postgrest.conf");
   const password = env.PGPASSWORD ? `:${encodeURIComponent(env.PGPASSWORD)}` : "";
@@ -213,10 +243,11 @@ export async function startStack({ db = "boltfy_functions", basePort = 24400, fu
     SUPABASE_URL: url,
     SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
     SUPABASE_ANON_KEY: ANON_KEY,
-    RESEND_API_KEY: "re_test",
+    USESEND_API_KEY: "us_test_key",
+    USESEND_BASE_URL: `http://127.0.0.1:${mailPort}`,
+    USESEND_REQUESTS_PER_SECOND: "50", // like a server of your own; one test uses the hosted version's 2
     APP_URL: "https://app.example.test",
     EMAIL_FROM: "Boltfy <noreply@mail.example.test>",
-    FAKE_RESEND_URL: `http://127.0.0.1:${resendPort}`,
     FUNCTIONS_PORT: String(functionsPort),
     FUNCTIONS: functions.join(","),
     ...functionEnv,
@@ -298,8 +329,8 @@ export async function startStack({ db = "boltfy_functions", basePort = 24400, fu
     for (const c of children) c.kill("SIGKILL");
     gateway.closeAllConnections?.();
     gateway.close();
-    resendServer.closeAllConnections?.();
-    resendServer.close();
+    mailServer.closeAllConnections?.();
+    mailServer.close();
   };
   try {
     await waitFor(async () => (await fetch(`http://127.0.0.1:${restPort}/custom_forms?limit=1`)).status === 200, "PostgREST");
@@ -330,5 +361,5 @@ export async function startStack({ db = "boltfy_functions", basePort = 24400, fu
     const text = await res.text();
     return { status: res.status, data: text ? JSON.parse(text) : null };
   };
-  return { url, sql, rows, resend, call, rest, stop, log, db, tokenFor: (id, email) => signJwt({ sub: id, role: "authenticated", email }) };
+  return { url, sql, rows, mail, call, rest, stop, log, db, tokenFor: (id, email) => signJwt({ sub: id, role: "authenticated", email }) };
 }

@@ -5,12 +5,15 @@ import {
   buildFrom,
   buildUnsubscribeUrl,
   contentToHtml,
-  describeResendError,
+  contentToText,
+  describeProviderError,
   escapeHtml,
   extractAddress,
+  htmlToText,
   isValidEmail,
   looksLikeHtml,
   renderCampaignHtml,
+  renderCampaignText,
   renderConfirmationHtml,
   renderFormNotificationHtml,
   retryDelayMs,
@@ -238,11 +241,57 @@ describe("submissionRows", () => {
   });
 });
 
-describe("Resend helpers", () => {
-  it("surfaces provider messages", () => {
-    expect(describeResendError({ message: "Domain not verified" }, 403)).toBe("Domain not verified");
-    expect(describeResendError({ name: "validation_error" }, 422)).toBe("validation_error");
-    expect(describeResendError(null, 502)).toBe("Email provider returned HTTP 502");
+describe("htmlToText", () => {
+  it("keeps the structure and the links", () => {
+    expect(
+      htmlToText(
+        `<html><head><title>T</title><style>p{color:red}</style></head><body><h1>Hello&nbsp;Sam</h1>
+         <p>See <a href="https://x.test/a?b=1&amp;c=2">our <b>shop</b></a><br>or call.</p>
+         <ul><li>One</li><li>Two &amp; three</li></ul><hr>
+         <table><tr><td>A</td><td>1</td></tr><tr><td>B</td><td>2</td></tr></table>
+         <img src="x.png" alt="A cat"><!-- secret <p>no</p> --><script>alert(1)</script></body></html>`,
+      ),
+    ).toBe("Hello Sam\n\nSee our shop (https://x.test/a?b=1&c=2)\nor call.\n\n- One\n- Two & three\n\n---\n\nA 1\nB 2\n\nA cat");
+  });
+  it("does not repeat a link that is its own label, and drops links that lead nowhere", () => {
+    expect(htmlToText('<a href="https://x.test">https://x.test</a> <a href="mailto:a@x.test">a@x.test</a> <a href="#top">Top</a> <a href="javascript:x()">J</a>')).toBe("https://x.test a@x.test Top J");
+    expect(htmlToText('<a href="https://x.test"><img src="logo.png"></a>')).toBe("https://x.test");
+  });
+  it("copes with broken markup", () => {
+    expect(htmlToText("1 < 2 and 3 > 2 <3")).toBe("1 < 2 and 3 > 2 <3");
+    expect(htmlToText("<p>open <b")).toBe("open");
+    expect(htmlToText("&#8364; &#x20AC; &unknown; &#0; &#99999999;")).toBe("€ € &unknown; &#0; &#99999999;");
+  });
+  it("stays fast on the largest content an author can store", () => {
+    const started = performance.now();
+    for (const piece of ["<", "<p ", "<style>", "<!--", '<a href="', "&#", "<a href='x'>", " \n", "</"]) {
+      const content = piece.repeat(Math.floor(100_000 / piece.length));
+      contentToText(content);
+      htmlToText(content);
+    }
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+});
+
+describe("renderCampaignText", () => {
+  const footer = { unsubscribeUrl: "https://a.test/u?token=1", senderName: "Sam & Co", postalAddress: "1 Main St" };
+  it("is the author's text with the same footer as the HTML version", () => {
+    expect(renderCampaignText({ bodyText: contentToText("Hi there\r\n\r\nBye "), ...footer })).toBe(
+      "Hi there\n\nBye\n\n---\nYou're receiving this because you subscribed to updates from Sam & Co.\n1 Main St\nUnsubscribe: https://a.test/u?token=1\nSent with Boltfy\n",
+    );
+  });
+  it("leaves out an address that is not set", () => {
+    expect(renderCampaignText({ bodyText: "x", unsubscribeUrl: "u" })).toBe("x\n\n---\nYou're receiving this because you subscribed to updates from us.\nUnsubscribe: u\nSent with Boltfy\n");
+  });
+});
+
+describe("provider answers", () => {
+  it("surfaces the provider's message", () => {
+    expect(describeProviderError({ error: { code: "BAD_REQUEST", message: "Domain: x.test is not verified" } }, 400)).toBe("Domain: x.test is not verified");
+    expect(describeProviderError({ error: { code: "FORBIDDEN" } }, 403)).toBe("FORBIDDEN");
+    expect(describeProviderError({ success: false, error: { name: "ZodError", issues: [{ message: "Too many" }] } }, 400)).toBe("Too many");
+    expect(describeProviderError({ error: "Nope" }, 400)).toBe("Nope");
+    for (const body of [null, "x", {}, { error: null }, { error: { issues: [] } }]) expect(describeProviderError(body, 502)).toBe("Email provider returned HTTP 502");
   });
   it("backs off exponentially, honours Retry-After, and is capped", () => {
     expect(retryDelayMs(0)).toBe(500);

@@ -292,6 +292,78 @@ BEGIN
   RESET ROLE;
 END $do$;
 
+-- ===================================================
+-- 6b. Accepted by the provider, but was it sent?
+-- ===================================================
+DO $do$
+DECLARE
+  carol UUID := 'cccccccc-0000-4000-8000-000000000001';
+  c UUID;
+  b UUID;
+  ids UUID[];
+  n INTEGER;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (carol, 'carol@owner.test');
+  INSERT INTO public.subscribers (email, name, user_id) SELECT 'q' || g || '@list.test', 'Q', carol FROM generate_series(1, 6) g;
+  INSERT INTO public.campaigns (subject, content, user_id) VALUES ('S', 'B', carol) RETURNING id INTO c;
+  PERFORM public.queue_campaign(c, carol);
+  PERFORM public.begin_campaign_slice(c);
+  SELECT array_agg(recipient_id ORDER BY email), min(batch_id::text)::uuid INTO ids, b FROM public.claim_campaign_batch(c, 6);
+  -- the provider's answer had no usable id for q5 and q6
+  PERFORM public.finish_campaign_batch(b, 'accepted', jsonb_build_array(
+    jsonb_build_object('id', ids[1], 'provider_id', 'q-1'), jsonb_build_object('id', ids[2], 'provider_id', 'q-2'),
+    jsonb_build_object('id', ids[3], 'provider_id', 'q-3'), jsonb_build_object('id', ids[4], 'provider_id', 'q-4'),
+    jsonb_build_object('id', ids[5]), jsonb_build_object('id', ids[6])));
+  PERFORM public.settle_campaign(c);
+
+  -- reports about emails without an id
+  PERFORM t.ok(public.record_email_event('delivered', 'late-id', 'Q5@list.test'), 'a report without a known id is matched by address');
+  PERFORM t.ok((SELECT provider_id = 'late-id' AND status = 'delivered' FROM public.campaign_recipients WHERE id = ids[5]), 'which also learns the id');
+  PERFORM t.ok(NOT public.record_email_event('bounced', 'something-else', 'q1@list.test', true), 'an email that has an id is never matched by address');
+  PERFORM t.ok(NOT public.record_email_event('bounced', 'old-email', 'q6@list.test', true, NULL, now() - interval '5 days'), 'nor is one from another time');
+
+  -- asking about silent ones
+  SELECT count(*) INTO n FROM public.unconfirmed_recipients(10);
+  PERFORM t.ok(n = 0, 'a new email gets time to be reported on');
+  UPDATE public.campaign_recipients SET sent_at = now() - interval '10 minutes' WHERE campaign_id = c;
+  PERFORM public.record_email_event('sent', 'q-1');
+  PERFORM t.ok((SELECT status = 'sent' AND confirmed_at IS NOT NULL FROM public.campaign_recipients WHERE id = ids[1]), 'on its way: confirmed, not delivered yet');
+  SELECT count(*) INTO n FROM public.unconfirmed_recipients(10);
+  PERFORM t.ok(n = 3, 'only silent emails with an id are asked about');
+  SELECT count(*) INTO n FROM public.unconfirmed_recipients(10);
+  PERFORM t.ok(n = 0, 'and not again right away');
+
+  PERFORM public.record_email_event('failed', 'q-2', NULL, true, 'On the blocklist');
+  PERFORM t.ok((SELECT s.status FROM public.subscribers s JOIN public.campaign_recipients x ON x.subscriber_id = s.id WHERE x.id = ids[2]) = 'bounced', 'a blocked address leaves the list');
+  PERFORM public.refresh_campaign(c);
+  PERFORM t.ok((SELECT status = 'sent' AND recipients_count = 5 AND failed_count = 1 FROM public.campaigns WHERE id = c), 'the totals are corrected');
+
+  PERFORM public.requeue_recipients(c, ARRAY[ids[1], ids[3], ids[4]], 'Daily limit');
+  PERFORM t.ok((SELECT status = 'failed' AND recipients_count = 3 AND last_error = 'Daily limit' FROM public.campaigns WHERE id = c), 'emails that were never sent reopen the campaign, with the reason');
+  PERFORM t.ok(t.count(c, 'queued') = 2 AND (SELECT status FROM public.campaign_recipients WHERE id = ids[1]) = 'sent', 'a confirmed email is never sent again');
+  PERFORM public.refresh_campaign(c);
+  PERFORM t.ok((SELECT last_error FROM public.campaigns WHERE id = c) = 'Daily limit', 'the reason stays until the campaign is continued');
+  PERFORM t.ok(public.queue_campaign(c, carol) = '{"ok":true}'::jsonb AND public.begin_campaign_slice(c) = 'ok', 'it can be continued');
+  SELECT count(*), array_agg(recipient_id) INTO n, ids FROM public.claim_campaign_batch(c, 10);
+  PERFORM t.ok(n = 2, 'for those two only');
+  PERFORM public.requeue_recipients(c, ids, 'x');
+  PERFORM t.ok((SELECT status FROM public.campaigns WHERE id = c) = 'sending', 'a campaign that is being sent is left to its worker');
+  UPDATE public.campaign_recipients SET status = 'sent' WHERE campaign_id = c AND status = 'queued';
+  UPDATE public.campaigns SET stop_reason = 'Limit' WHERE id = c;
+  PERFORM t.ok(public.settle_campaign(c)->>'status' = 'sending', 'a stopped campaign is not called finished before it is known who got it');
+  PERFORM public.settle_campaign(c, 'Limit');
+  PERFORM t.ok((SELECT status = 'failed' AND last_error = 'Limit' AND stop_reason IS NULL FROM public.campaigns WHERE id = c), 'then it ends with the reason');
+
+  PERFORM set_config('request.jwt.claim.sub', carol::text, true);
+  SET LOCAL ROLE authenticated;
+  UPDATE public.campaigns SET stop_reason = 'mine' WHERE id = c;
+  PERFORM t.ok((SELECT stop_reason IS NULL FROM public.campaigns WHERE id = c), 'accounts cannot set the stop reason');
+  PERFORM t.throws('select * from public.unconfirmed_recipients(1)', 'permission denied', 'accounts cannot call unconfirmed_recipients');
+  PERFORM t.throws(format('select public.requeue_recipients(%L, ''{}'', ''x'')', c), 'permission denied', 'nor requeue_recipients');
+  PERFORM t.throws(format('select public.refresh_campaign(%L)', c), 'permission denied', 'nor refresh_campaign');
+  RESET ROLE;
+END $do$;
+
 -- Two workers at once never take the same person (FOR UPDATE SKIP LOCKED is
 -- exercised across connections by the function tests).
 

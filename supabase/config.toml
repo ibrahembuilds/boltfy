@@ -13,7 +13,7 @@ project_id = "lvdqgqnexeiuhmfbnrox"
 #   delete-account  calls auth.getUser() and requires the caller's own email.
 #   unsubscribe     called by mail providers, which have no key at all; acts only
 #                   on the secret token in the link.
-#   resend-webhook  called by Resend; checks the webhook signature.
+#   email-webhook   called by useSend; checks the webhook signature.
 [functions.send-email]
 verify_jwt = false
 
@@ -23,5 +23,5 @@ verify_jwt = false
 [functions.unsubscribe]
 verify_jwt = false
 
-[functions.resend-webhook]
+[functions.email-webhook]
 verify_jwt = false

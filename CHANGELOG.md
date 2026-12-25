@@ -2,6 +2,42 @@
 
 ## [Unreleased]
 
+### Changed: email goes out through useSend instead of Resend
+- [useSend](https://github.com/usesend/useSend), hosted or on a server of your own (`USESEND_API_KEY`, `USESEND_BASE_URL`). `RESEND_API_KEY` is no longer read: until `USESEND_API_KEY` is set nothing is sent, and the app says so. Set-up: README, "Email through useSend".
+- Every email has a plain-text version. Resend made one by itself, useSend does not.
+- useSend can accept an email and then not send it, without any report: when the account is over its limit, or the address is on its blocklist. Boltfy stays close to what has really left, looks up emails that nobody reported on, stops the campaign with the reason, and keeps the people who got nothing in the queue.
+- The test email waits until it was really handed over, or says why it was not.
+
+### Fixed: campaigns
+- **"Send campaign" did not work at all on PostgREST before 14.4** (it answers a filtered update with "column campaigns.status does not exist", which the function took for "already being sent").
+- **Retrying a campaign could skip people for good or mail everybody twice.** There was no record of who had received it. Now there is one row per person per campaign.
+- One malformed address held back the 99 people in its batch, and the campaign was still marked as sent.
+- `{{first_name}}` in the subject was sent literally.
+- Links in notification emails followed the caller's `Origin` header, so a forged request could put any address into the owner's email.
+- Addresses such as `o'brien@example.com` were refused silently.
+
+### Added: campaigns and subscribers
+- Scheduled campaigns, and a cron job that finishes what a closed browser left.
+- Bounces and spam complaints take people off the list; delivered, opened and clicked per campaign.
+- One-click unsubscribe (RFC 8058), required by Gmail and Yahoo for bulk senders.
+- Double opt-in per form. Opt-outs survive deleting and importing the same person again, and somebody who unsubscribed can come back by confirming.
+- Continue a stopped campaign, live progress, duplicate a campaign.
+
+### Fixed: forms and responses
+- A visitor's answers were thrown away when the owner's subscriber list was full.
+- Required questions were only checked in the browser.
+- Renaming or removing a question made old answers unreadable: the labels are now stored with each response.
+- Responses: search and paging on the server, delete, CSV with one column per question, PDF that contains the answers. Deleting a form now asks whether its responses go too (they always stayed, although the dialog said they were deleted).
+- The editor's preview and the public form are the same component.
+
+### Fixed: public pages
+- Invented testimonials, customer logos, ratings and user numbers are gone, and so are the made-up figures and authors in the blog.
+- The contact form showed "sent" and threw the message away. It now stores messages in a Boltfy form (`VITE_CONTACT_FORM`), or is not shown.
+- Opening or reloading any page other than the home page gave a 404 on Vercel. Embedded forms were blocked by a header in `.htaccess`.
+- Every page named the home page as its canonical address, and `sitemap.xml` named another domain. All of it now follows `VITE_SITE_URL`.
+- Google Analytics runs without cookies, as the privacy policy says.
+- Dependencies: 32 known vulnerabilities before, 0 after.
+
 ### Added (templates and campaigns)
 - **Templates are usable now.** Edit existing templates (`/templates/:id`), and start a campaign from a template (from the template editor, the template list, or "Start from template" in Compose). The campaign records `template_id`.
 - Template editor rebuilt: the canvas looks like the email that is sent (no more fake "Your Email" header or "© 2024 Your Company" footer, which were never sent); block toolbar with drag handle, move up/down, duplicate, delete (reachable on touch screens and by keyboard); heading sizes, text and button colours; inline warnings when a block would be left out (button with no link, non-https image); unsaved-changes guard; Cmd/Ctrl+S.

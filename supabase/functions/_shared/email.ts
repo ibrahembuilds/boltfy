@@ -26,7 +26,7 @@ export function isValidEmail(value: unknown): value is string {
   return typeof value === "string" && value.length <= 254 && value.indexOf("@") <= 64 && EMAIL_RE.test(value);
 }
 
-const HTML_TAG_RE = /<\/?(?:p|div|br|h[1-6]|a|img|table|tr|td|ul|ol|li|span|strong|em|b|i|u|center|blockquote|hr|body|html)\b[^>]*>/i;
+const HTML_TAG_RE = /<\/?(?:p|div|br|h[1-6]|a|img|table|tr|td|ul|ol|li|span|strong|em|b|i|u|center|blockquote|hr|body|html)\b[^<>]*>/i;
 
 /** Does the author's content already contain markup (vs. plain text)? */
 export function looksLikeHtml(content: string): boolean {
@@ -63,6 +63,95 @@ export function contentToHtml(content: string): string {
   return looksLikeHtml(content) ? content : textToHtml(content);
 }
 
+const ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", middot: "·", bull: "•", hellip: "…", ndash: "–", mdash: "—",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", copy: "©", reg: "®", trade: "™", euro: "€", pound: "£", zwnj: "", shy: "",
+};
+
+function decodeEntities(text: string): string {
+  return text.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,8}));/gi, (all, dec, hex, name) => {
+    if (name) return ENTITIES[name.toLowerCase()] ?? all;
+    const code = dec ? Number(dec) : parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
+  });
+}
+
+const HIDDEN = new Set(["head", "style", "script", "title", "template"]);
+const PARAGRAPHS = new Set(["p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "blockquote", "center", "section", "header", "footer", "article"]);
+
+/**
+ * HTML -> the plain-text version that belongs in every email. The provider
+ * does not make one, and an email without it looks like spam to some filters
+ * and is unreadable where HTML is switched off. Reads the input once from
+ * front to back, so no content can make it slow.
+ */
+export function htmlToText(html: string): string {
+  let out = "";
+  let hidden = "";
+  let link: { url: string; start: number } | null = null;
+  const closeLink = () => {
+    if (!link) return;
+    const label = out.slice(link.start).trim();
+    if (link.url && label !== link.url && `mailto:${label}` !== link.url) out += label ? ` (${link.url})` : link.url;
+    link = null;
+  };
+
+  for (let pos = 0; pos < html.length; ) {
+    const open = html.indexOf("<", pos);
+    const isTag = open >= 0 && /[a-z/!?]/i.test(html[open + 1] ?? "");
+    const comment = isTag && html.startsWith("<!--", open);
+    const end = isTag ? html.indexOf(comment ? "-->" : ">", open) : -1;
+    if (!hidden) {
+      const until = open < 0 ? html.length : isTag ? open : open + 1;
+      out += decodeEntities(html.slice(pos, until).replace(/\s+/g, " "));
+    }
+    if (open < 0 || (isTag && end < 0)) break;
+    if (!isTag) {
+      pos = open + 1;
+      continue;
+    }
+    pos = end + (comment ? 3 : 1);
+    if (comment) continue;
+
+    const tag = html.slice(open + 1, end);
+    const name = /^\/?([a-z][a-z0-9]*)/i.exec(tag)?.[1].toLowerCase() ?? "";
+    const closing = tag[0] === "/";
+    if (hidden) {
+      if (closing && name === hidden) hidden = "";
+      continue;
+    }
+    if (HIDDEN.has(name)) hidden = closing || tag.endsWith("/") ? "" : name;
+    else if (name === "a") {
+      closeLink();
+      const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+      const url = decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
+      if (!closing) link = { url: /^(https?:|mailto:|tel:|\{\{)/i.test(url) ? url : "", start: out.length };
+    } else if (name === "img") out += decodeEntities(/\salt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)?.slice(1).find(Boolean) ?? "");
+    else if (name === "br" || (name === "tr" && closing)) out += "\n";
+    else if (name === "hr") out += "\n\n---\n\n";
+    else if (name === "li" && !closing) out += "\n- ";
+    else if (name === "td" || name === "th") out += " ";
+    else if (PARAGRAPHS.has(name)) out += "\n\n";
+  }
+  closeLink();
+  return tidyLines(out);
+}
+
+/** No spaces at the ends of lines, and never more than one empty line. */
+function tidyLines(text: string): string {
+  const lines: string[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/[ \t\u00a0]+/g, " ").trim();
+    if (line || lines[lines.length - 1]) lines.push(line);
+  }
+  return lines.join("\n").trim();
+}
+
+/** Author content (HTML or plain text) -> plain text. */
+export function contentToText(content: string): string {
+  return looksLikeHtml(content) ? htmlToText(content) : content.replace(/\r\n?/g, "\n").trim();
+}
+
 interface MergeRecipient {
   name?: string | null;
   email: string;
@@ -91,6 +180,11 @@ export function applyMergeTags(html: string, recipient: MergeRecipient): string 
   return fillMergeTags(html, recipient, escapeHtml);
 }
 
+/** Merge tags in plain text: nothing is escaped. */
+export function applyTextMergeTags(text: string, recipient: MergeRecipient): string {
+  return fillMergeTags(text, recipient, String);
+}
+
 /** Subject lines are plain text and always a single line. */
 export function toSubjectLine(text: string): string {
   return text
@@ -101,7 +195,7 @@ export function toSubjectLine(text: string): string {
 
 /** Merge tags in a subject line: not HTML, so nothing is escaped. */
 export function applySubjectMergeTags(subject: string, recipient: MergeRecipient): string {
-  return toSubjectLine(fillMergeTags(subject, recipient, String));
+  return toSubjectLine(applyTextMergeTags(subject, recipient));
 }
 
 /**
@@ -180,6 +274,17 @@ export function renderCampaignHtml(o: CampaignHtmlOptions): string {
 </html>`;
 }
 
+/** The plain-text version of the same email. */
+export function renderCampaignText(o: Pick<CampaignHtmlOptions, "unsubscribeUrl" | "senderName" | "postalAddress"> & { bodyText: string }): string {
+  const footer = [
+    `You're receiving this because you subscribed to updates from ${o.senderName?.trim() || "us"}.`,
+    o.postalAddress?.trim(),
+    `Unsubscribe: ${o.unsubscribeUrl}`,
+    "Sent with Boltfy",
+  ];
+  return `${o.bodyText}\n\n---\n${footer.filter(Boolean).join("\n")}\n`;
+}
+
 export interface NotificationRow {
   label: string;
   value: string;
@@ -248,13 +353,14 @@ export function renderConfirmationHtml(o: { senderName?: string | null; formName
 </body></html>`;
 }
 
-/** Best human-readable message from a Resend error body. */
-export function describeResendError(body: unknown, status: number): string {
-  if (body && typeof body === "object") {
-    const b = body as { message?: unknown; name?: unknown };
-    if (typeof b.message === "string" && b.message) return b.message;
-    if (typeof b.name === "string" && b.name) return b.name;
-  }
+/** Best human-readable message from an error answer: { error: { code, message } }. */
+export function describeProviderError(body: unknown, status: number): string {
+  const error = (body as { error?: unknown } | null)?.error;
+  if (typeof error === "string" && error) return error;
+  const { message, code, issues } = (error ?? {}) as { message?: unknown; code?: unknown; issues?: { message?: unknown }[] };
+  if (Array.isArray(issues) && typeof issues[0]?.message === "string") return issues[0].message; // the request itself was wrong
+  if (typeof message === "string" && message) return message;
+  if (typeof code === "string" && code) return code;
   return `Email provider returned HTTP ${status}`;
 }
 

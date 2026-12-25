@@ -65,7 +65,7 @@ jobs:
         run: supabase/tests/run.sh
 
   # The real edge functions on a real PostgREST and Postgres, with a stand-in
-  # for Resend. PostgREST changed how it treats filters on updates in 14.4, so
+  # for useSend. PostgREST changed how it treats filters on updates in 14.4, so
   # both sides of that change are covered.
   functions:
     runs-on: ubuntu-latest

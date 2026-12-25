@@ -497,6 +497,9 @@ GRANT EXECUTE ON FUNCTION public.confirm_subscription(UUID) TO anon, authenticat
 -- bounce_warning:   it was stopped once because of dead addresses.
 ALTER TABLE public.campaigns ADD COLUMN IF NOT EXISTS processing_until TIMESTAMP WITH TIME ZONE;
 ALTER TABLE public.campaigns ADD COLUMN IF NOT EXISTS bounce_warning BOOLEAN NOT NULL DEFAULT false;
+-- stop_reason:      the provider stopped sending. The campaign ends with this
+--                   reason as soon as it is known who got the email.
+ALTER TABLE public.campaigns ADD COLUMN IF NOT EXISTS stop_reason TEXT;
 CREATE INDEX IF NOT EXISTS idx_campaigns_due ON public.campaigns(status, scheduled_for)
   WHERE status IN ('scheduled', 'sending');
 
@@ -536,6 +539,7 @@ BEGIN
     NEW.scheduled_for := NULL;
     NEW.processing_until := NULL;
     NEW.bounce_warning := false;
+    NEW.stop_reason := NULL;
     RETURN NEW;
   END IF;
 
@@ -554,6 +558,7 @@ BEGIN
   NEW.scheduled_for := OLD.scheduled_for;
   NEW.processing_until := OLD.processing_until;
   NEW.bounce_warning := OLD.bounce_warning;
+  NEW.stop_reason := OLD.stop_reason;
   RETURN NEW;
 END;
 $$;
@@ -587,11 +592,18 @@ CREATE TABLE IF NOT EXISTS public.campaign_recipients (
   delivered_at TIMESTAMP WITH TIME ZONE,
   opened_at TIMESTAMP WITH TIME ZONE,
   clicked_at TIMESTAMP WITH TIME ZONE,
+  confirmed_at TIMESTAMP WITH TIME ZONE, -- the provider has reported what became of it
+  checked_at TIMESTAMP WITH TIME ZONE,   -- when we last had to ask
   UNIQUE (campaign_id, email)
 );
 CREATE INDEX IF NOT EXISTS idx_campaign_recipients_status ON public.campaign_recipients(campaign_id, status);
 CREATE INDEX IF NOT EXISTS idx_campaign_recipients_batch ON public.campaign_recipients(batch_id) WHERE batch_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_campaign_recipients_provider ON public.campaign_recipients(provider_id) WHERE provider_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_campaign_recipients_unconfirmed ON public.campaign_recipients(sent_at)
+  WHERE status = 'sent' AND confirmed_at IS NULL;
+-- "accepted, but without an id": found by address when a report arrives
+CREATE INDEX IF NOT EXISTS idx_campaign_recipients_no_id ON public.campaign_recipients(email)
+  WHERE provider_id IS NULL AND status IN ('sending', 'sent');
 CREATE INDEX IF NOT EXISTS idx_campaign_recipients_subscriber ON public.campaign_recipients(subscriber_id);
 CREATE INDEX IF NOT EXISTS idx_campaign_recipients_user ON public.campaign_recipients(user_id);
 
@@ -858,13 +870,14 @@ BEGIN
 
   UPDATE public.campaigns
   SET status = CASE WHEN p_error IS NOT NULL THEN 'failed'
-                    WHEN n.remaining > 0 THEN 'sending'
+                    WHEN n.remaining > 0 OR stop_reason IS NOT NULL THEN 'sending'
                     WHEN n.sent = 0 THEN 'failed'
                     ELSE 'sent' END,
       last_error = COALESCE(left(p_error, 500), CASE WHEN n.failed > 0 THEN left(n.example, 500) END),
       recipients_count = n.sent,
       failed_count = n.failed,
       sent_at = CASE WHEN n.sent > 0 THEN sent_at END,
+      stop_reason = CASE WHEN p_error IS NULL THEN stop_reason END,
       processing_until = NULL
   WHERE id = p_campaign_id
   RETURNING status, last_error INTO v_status, v_error;
@@ -881,7 +894,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.record_email_event(
   p_type TEXT,
   p_provider_id TEXT,
-  p_recipient_id UUID DEFAULT NULL,
+  p_email TEXT DEFAULT NULL,
   p_permanent BOOLEAN DEFAULT false,
   p_detail TEXT DEFAULT NULL,
   p_at TIMESTAMP WITH TIME ZONE DEFAULT now()
@@ -895,14 +908,19 @@ DECLARE
   r public.campaign_recipients%ROWTYPE;
 BEGIN
   SELECT * INTO r FROM public.campaign_recipients WHERE provider_id = p_provider_id LIMIT 1 FOR UPDATE;
-  IF NOT FOUND AND p_recipient_id IS NOT NULL THEN
-    -- The report can arrive before the reply with the ids has been stored.
-    SELECT * INTO r FROM public.campaign_recipients WHERE id = p_recipient_id FOR UPDATE;
+  IF NOT FOUND AND p_email IS NOT NULL THEN
+    -- The id is not stored (yet): the report was faster than the reply, or the
+    -- reply was lost. The newest email to this address without an id is the one.
+    SELECT * INTO r FROM public.campaign_recipients
+    WHERE email = lower(p_email) AND provider_id IS NULL AND status IN ('sending', 'sent')
+      AND batch_started_at BETWEEN p_at - interval '3 days' AND p_at + interval '5 minutes'
+    ORDER BY batch_started_at DESC LIMIT 1 FOR UPDATE;
   END IF;
   IF r.id IS NULL THEN RETURN false; END IF;
 
   UPDATE public.campaign_recipients SET
     provider_id = COALESCE(provider_id, p_provider_id),
+    confirmed_at = COALESCE(confirmed_at, now()),
     sent_at = COALESCE(sent_at, p_at),
     status = CASE
       WHEN p_type = 'complained' THEN 'complained'
@@ -921,11 +939,73 @@ BEGIN
   IF p_type = 'complained' AND r.status <> 'complained' THEN
     UPDATE public.subscribers SET status = 'complained'
     WHERE id = r.subscriber_id AND status IN ('active', 'pending', 'bounced');
-  ELSIF p_type = 'bounced' AND p_permanent AND r.status NOT IN ('bounced', 'complained') THEN
+  ELSIF p_type IN ('bounced', 'failed') AND p_permanent AND r.status NOT IN ('bounced', 'complained', 'failed') THEN
     UPDATE public.subscribers SET status = 'bounced'
     WHERE id = r.subscriber_id AND status IN ('active', 'pending');
   END IF;
   RETURN true;
+END;
+$$;
+
+-- Emails the provider accepted but has not said a word about since. It can
+-- accept an email and then not send it (sending limit reached, address on its
+-- blocklist) without any report, so the worker asks about these one by one.
+-- Newest first: a limit always hits the end of a campaign.
+CREATE OR REPLACE FUNCTION public.unconfirmed_recipients(
+  p_limit INTEGER,
+  p_campaign_id UUID DEFAULT NULL,
+  p_min_age INTERVAL DEFAULT interval '3 minutes'
+)
+RETURNS TABLE (recipient_id UUID, campaign_id UUID, provider_id TEXT)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  UPDATE public.campaign_recipients r SET checked_at = now()
+  WHERE r.id IN (
+    SELECT x.id FROM public.campaign_recipients x
+    WHERE x.status = 'sent' AND x.confirmed_at IS NULL AND x.provider_id IS NOT NULL
+      AND x.sent_at BETWEEN now() - interval '3 days' AND now() - p_min_age
+      AND (x.checked_at IS NULL OR x.checked_at < now() - greatest(p_min_age * 5, interval '10 seconds'))
+      AND (p_campaign_id IS NULL OR x.campaign_id = p_campaign_id)
+    ORDER BY x.sent_at DESC LIMIT greatest(p_limit, 1) FOR UPDATE SKIP LOCKED)
+  RETURNING r.id, r.campaign_id, r.provider_id;
+$$;
+
+-- These were accepted and then certainly not sent: put them back in the queue
+-- and stop the campaign with the reason, so that its owner can continue it.
+CREATE OR REPLACE FUNCTION public.requeue_recipients(p_campaign_id UUID, p_recipient_ids UUID[], p_reason TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  UPDATE public.campaign_recipients
+  SET status = 'queued', provider_id = NULL, batch_id = NULL, batch_started_at = NULL,
+      lease_until = NULL, sent_at = NULL, checked_at = NULL
+  WHERE campaign_id = p_campaign_id AND id = ANY (p_recipient_ids) AND status = 'sent' AND confirmed_at IS NULL;
+  PERFORM public.refresh_campaign(p_campaign_id, p_reason);
+END;
+$$;
+
+-- New totals for a campaign, unless a worker has it: that one writes its own.
+CREATE OR REPLACE FUNCTION public.refresh_campaign(p_campaign_id UUID, p_error TEXT DEFAULT NULL)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM 1 FROM public.campaigns
+  WHERE id = p_campaign_id AND (processing_until IS NULL OR processing_until < now()) FOR UPDATE;
+  -- A campaign that was stopped keeps the reason it was stopped for.
+  IF FOUND THEN
+    PERFORM public.settle_campaign(p_campaign_id, COALESCE(p_error,
+      (SELECT c.last_error FROM public.campaigns c
+       WHERE c.id = p_campaign_id AND c.status = 'failed'
+         AND EXISTS (SELECT 1 FROM public.campaign_recipients r WHERE r.campaign_id = c.id AND r.status IN ('queued', 'sending')))));
+  END IF;
 END;
 $$;
 
@@ -1051,7 +1131,10 @@ BEGIN
     'claim_campaign_batch(uuid, integer)',
     'finish_campaign_batch(uuid, text, jsonb)',
     'settle_campaign(uuid, text)',
-    'record_email_event(text, text, uuid, boolean, text, timestamptz)',
+    'record_email_event(text, text, text, boolean, text, timestamptz)',
+    'unconfirmed_recipients(integer, uuid, interval)',
+    'requeue_recipients(uuid, uuid[], text)',
+    'refresh_campaign(uuid, text)',
     'due_campaigns(integer)'
   ] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC, anon, authenticated', f);

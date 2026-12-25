@@ -298,11 +298,16 @@ export default function Campaigns() {
       if (result.dryRun) {
         toast({
           title: "Email delivery is not set up",
-          description: "The server has no email provider key (RESEND_API_KEY), so nothing was actually sent.",
+          description: "The server has no email provider key (USESEND_API_KEY), so nothing was actually sent.",
           variant: "destructive",
         });
       } else {
-        toast({ title: "Test email sent", description: `Check the inbox of ${result.sentTo ?? "your account"}.` });
+        const inbox = result.sentTo ?? "your account";
+        toast(
+          result.waiting
+            ? { title: "Test email accepted", description: `It is still waiting to be sent to ${inbox}. If it has not arrived in a few minutes, look it up in useSend.` }
+            : { title: "Test email sent", description: `Check the inbox of ${inbox}.` },
+        );
       }
     } catch (error) {
       toast({
@@ -331,7 +336,7 @@ export default function Campaigns() {
       if (result.dryRun) {
         toast({
           title: "Nothing was sent",
-          description: "The server has no email provider key (RESEND_API_KEY). Your campaign is still a draft.",
+          description: "The server has no email provider key (USESEND_API_KEY). Your campaign is still a draft.",
           variant: "destructive",
         });
         return;
