@@ -147,10 +147,12 @@ The Schedule button works only while that job has been heard from in the last te
 ## 🚀 Deploying (order matters)
 
 1. **Secrets**, as above. The new functions send nothing without `USESEND_API_KEY`, so set it first.
-2. **Database:** `supabase link --project-ref <ref>`, then `supabase db push`
-3. **Functions, all four:** `supabase functions deploy send-email`, and the same for `email-webhook`, `unsubscribe` and `delete-account`
+2. **Database:** `supabase link --project-ref <ref>`, then `supabase migration list --remote` and `supabase db push --remote --dry-run` to see what would run, then `supabase db push --remote`
+3. **Functions, all four:** `supabase functions deploy --use-api` (`--use-api` needs no Docker)
 4. **Webhooks and the cron job**, as above
 5. **Frontend:** `npm run build`, output `dist/`, with the `VITE_*` variables
+
+`<ref>` is the first part of your `VITE_SUPABASE_URL`. These commands are for version 3 of the Supabase CLI. Without `--remote`, its `db` commands work on a database on your own computer.
 
 Browsers that still run the previous version keep working. Then send yourself a test campaign.
 
