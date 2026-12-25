@@ -3,8 +3,10 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { SEO } from "@/components/layout/SEO";
+import { isEmailAddress } from "@/lib/emailAddress";
 import { supabase } from "@/integrations/supabase/client";
 import { Loader2, Mail, ArrowLeft, CheckCircle } from "lucide-react";
 
@@ -26,9 +28,7 @@ export default function ForgotPassword() {
             return;
         }
 
-        // Basic email validation
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(email)) {
+        if (!isEmailAddress(email.trim())) {
             toast({
                 title: "Invalid email",
                 description: "Please enter a valid email address",
@@ -40,7 +40,7 @@ export default function ForgotPassword() {
         setIsLoading(true);
 
         try {
-            const { error } = await supabase.auth.resetPasswordForEmail(email, {
+            const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
                 redirectTo: `${window.location.origin}/reset-password`,
             });
 
@@ -56,8 +56,8 @@ export default function ForgotPassword() {
 
             setEmailSent(true);
             toast({
-                title: "Email sent!",
-                description: "Check your inbox for password reset instructions.",
+                title: "Request received",
+                description: "Check your inbox.",
             });
         } catch (error) {
             toast({
@@ -72,6 +72,7 @@ export default function ForgotPassword() {
 
     return (
         <div className="min-h-screen bg-background flex items-center justify-center p-4">
+            <SEO title="Reset your password" noIndex />
             {/* Background decoration */}
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
                 <div className="absolute -top-40 -right-40 w-[500px] h-[500px] bg-brand/20 rounded-full blur-[100px]" />
@@ -92,12 +93,12 @@ export default function ForgotPassword() {
                         <img src="/apple-touch-icon.png" alt="Boltfy" className="w-16 h-16 rounded-2xl shadow-lg" />
                     </Link>
                     <div>
-                        <CardTitle className="text-2xl font-bold">
+                        <h1 className="text-2xl font-bold leading-none tracking-tight">
                             {emailSent ? "Check Your Email" : "Reset Password"}
-                        </CardTitle>
+                        </h1>
                         <CardDescription className="mt-2">
                             {emailSent
-                                ? "We've sent you a link to reset your password"
+                                ? "The link lets you choose a new password"
                                 : "Enter your email and we'll send you reset instructions"
                             }
                         </CardDescription>
@@ -110,7 +111,7 @@ export default function ForgotPassword() {
                             <CheckCircle className="h-8 w-8 text-green-500" />
                         </div>
                         <p className="text-muted-foreground mb-6">
-                            We sent an email to <strong className="text-foreground">{email}</strong>
+                            If <strong className="text-foreground">{email.trim()}</strong> has an account, the link is on its way.
                         </p>
                         <p className="text-sm text-muted-foreground mb-6">
                             Didn't receive it? Check your spam folder or try again.

@@ -3,14 +3,17 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { SEO } from "@/components/layout/SEO";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/contexts/AuthContext";
 import { Loader2, Lock, ArrowLeft, Check, CheckCircle } from "lucide-react";
 
 export default function ResetPassword() {
     const navigate = useNavigate();
     const { toast } = useToast();
+    const { user, loading } = useAuth();
     const [isLoading, setIsLoading] = useState(false);
     const [resetComplete, setResetComplete] = useState(false);
     const [formData, setFormData] = useState({
@@ -104,8 +107,27 @@ export default function ResetPassword() {
         }
     };
 
+    // Without the session from the emailed link the new password cannot be saved. Say so before anyone types one.
+    if (!loading && !user && !resetComplete) {
+        return (
+            <div className="min-h-screen bg-background flex items-center justify-center p-4">
+                <SEO title="Link expired" noIndex />
+                <div className="max-w-md text-center space-y-4">
+                    <h1 className="text-2xl font-bold text-foreground">This link no longer works</h1>
+                    <p className="text-muted-foreground">
+                        A password link can be used once and expires after a while. Ask for a new one.
+                    </p>
+                    <Button asChild>
+                        <Link to="/forgot-password">Send me a new link</Link>
+                    </Button>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div className="min-h-screen bg-background flex items-center justify-center p-4">
+            <SEO title="Choose a new password" noIndex />
             {/* Background decoration */}
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
                 <div className="absolute -top-40 -right-40 w-[500px] h-[500px] bg-brand/20 rounded-full blur-[100px]" />
@@ -126,9 +148,9 @@ export default function ResetPassword() {
                         <img src="/apple-touch-icon.png" alt="Boltfy" className="w-16 h-16 rounded-2xl shadow-lg" />
                     </Link>
                     <div>
-                        <CardTitle className="text-2xl font-bold">
+                        <h1 className="text-2xl font-bold leading-none tracking-tight">
                             {resetComplete ? "Password Reset!" : "Create New Password"}
-                        </CardTitle>
+                        </h1>
                         <CardDescription className="mt-2">
                             {resetComplete
                                 ? "Your password has been updated successfully"

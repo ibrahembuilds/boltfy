@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Save, Send, User as UserIcon, Trash2, Mail, Loader2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
+import { isEmailAddress } from "@/lib/emailAddress";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   AlertDialog,
@@ -21,8 +22,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-
-const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
 
 export default function Settings() {
   const { toast } = useToast();
@@ -76,7 +75,7 @@ export default function Settings() {
   const saveSender = async () => {
     if (!user) return;
     const reply = replyTo.trim();
-    if (reply && !EMAIL_RE.test(reply)) {
+    if (reply && !isEmailAddress(reply)) {
       toast({ title: "Check the reply-to address", description: "That doesn't look like a valid email address.", variant: "destructive" });
       return;
     }

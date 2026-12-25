@@ -208,6 +208,43 @@ export function formProblems(fields: FormField[], style: Pick<FormStyle, "isSubs
   return problems;
 }
 
+/** Colors that are hard to read on each other. 3:1 is the least WCAG accepts, and that only for large text. */
+export function colorProblems(style: FormStyle): string[] {
+  const hard = (text: string, ...behind: string[]) => behind.some((b) => (contrast(text, b) ?? 21) < 3);
+  const problems: string[] = [];
+  const background = style.backgroundStyle === "gradient" ? [style.primaryColor, style.secondaryColor] : [style.backgroundColor];
+  if (hard(style.textColor, ...background)) problems.push("The text is hard to read on the background. Pick a lighter or darker text colour.");
+  const button = style.buttonStyle === "gradient" ? [style.primaryColor, style.secondaryColor] : [style.primaryColor];
+  if (style.buttonStyle !== "outline" && hard(style.buttonTextColor, ...button)) {
+    problems.push("The button's label is hard to read. Pick another button colour or label colour.");
+  }
+  return problems;
+}
+
+/** Ready-made looks, in the builder and in the demo on the home page. */
+export const FORM_PRESETS: { name: string; swatch: string; style: Partial<FormStyle> }[] = [
+  {
+    name: "Clean White",
+    swatch: "#6366f1",
+    style: { primaryColor: "#6366f1", buttonTextColor: "#ffffff", backgroundColor: "#ffffff", inputBackground: "#f8fafc", borderColor: "#e2e8f0", textColor: "#1e293b", backgroundStyle: "solid", borderRadius: 12 },
+  },
+  {
+    name: "Dark Mode",
+    swatch: "#0f172a",
+    style: { primaryColor: "#10b981", buttonTextColor: "#0f172a", backgroundColor: "#0f172a", inputBackground: "#1e293b", borderColor: "#334155", textColor: "#f8fafc", backgroundStyle: "solid", borderRadius: 8 },
+  },
+  {
+    name: "Soft Pink",
+    swatch: "#ec4899",
+    style: { primaryColor: "#db2777", buttonTextColor: "#ffffff", backgroundColor: "#fdf2f8", inputBackground: "#ffffff", borderColor: "#fbcfe8", textColor: "#831843", backgroundStyle: "solid", borderRadius: 20 },
+  },
+  {
+    name: "Gradient",
+    swatch: "linear-gradient(90deg, #4f46e5, #db2777)",
+    style: { primaryColor: "#4f46e5", secondaryColor: "#db2777", buttonTextColor: "#ffffff", backgroundColor: "#ffffff", inputBackground: "#ffffff", borderColor: "#e2e8f0", textColor: "#ffffff", backgroundStyle: "gradient", borderRadius: 16 },
+  },
+];
+
 /**
  * The visitor's name on a signup form: the question that asks for it, not
  * whatever text comes first ("Hi Plumber, ..." after a question about jobs).

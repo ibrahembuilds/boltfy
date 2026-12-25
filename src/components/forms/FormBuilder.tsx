@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cleanOptions, defaultFormStyle, FORM_FONTS, formProblems, useFormFonts, type FormField, type FormStyle } from "@/lib/formStyle";
+import { cleanOptions, colorProblems, defaultFormStyle, FORM_FONTS, FORM_PRESETS, formProblems, useFormFonts, type FormField, type FormStyle } from "@/lib/formStyle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -177,7 +177,7 @@ export function FormBuilder({
     }
   };
 
-  const problems = [...new Set(formProblems(fields, style))];
+  const problems = [...new Set([...formProblems(fields, style), ...colorProblems(style)])];
   useFormFonts(...FORM_FONTS); // to show each name in its own font
 
   const sensors = useSensors(
@@ -749,71 +749,12 @@ export function FormBuilder({
           <div className="space-y-4">
             <Label className="font-medium">Quick Presets</Label>
             <div className="grid grid-cols-2 gap-3">
-              <Button
-                variant="outline"
-                onClick={() => updateStyle({
-                  primaryColor: "#6366f1",
-                  backgroundColor: "#ffffff",
-                  inputBackground: "#f8fafc",
-                  borderColor: "#e2e8f0",
-                  textColor: "#1e293b",
-                  backgroundStyle: "solid",
-                  borderRadius: 12,
-                })}
-                className="h-auto py-3 justify-start"
-              >
-                <div className="w-4 h-4 rounded-full bg-indigo-500 mr-2" />
-                Clean White
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => updateStyle({
-                  primaryColor: "#10b981",
-                  backgroundColor: "#0f172a",
-                  inputBackground: "#1e293b",
-                  borderColor: "#334155",
-                  textColor: "#f8fafc",
-                  backgroundStyle: "solid",
-                  borderRadius: 8,
-                })}
-                className="h-auto py-3 justify-start"
-              >
-                <div className="w-4 h-4 rounded-full bg-slate-900 mr-2" />
-                Dark Mode
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => updateStyle({
-                  primaryColor: "#ec4899",
-                  backgroundColor: "#fdf2f8",
-                  inputBackground: "#ffffff",
-                  borderColor: "#fbcfe8",
-                  textColor: "#831843",
-                  backgroundStyle: "solid",
-                  borderRadius: 20,
-                })}
-                className="h-auto py-3 justify-start"
-              >
-                <div className="w-4 h-4 rounded-full bg-pink-400 mr-2" />
-                Soft Pink
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => updateStyle({
-                  primaryColor: "#6366f1",
-                  secondaryColor: "#ec4899",
-                  backgroundColor: "#ffffff",
-                  inputBackground: "#f8fafc",
-                  borderColor: "#e2e8f0",
-                  textColor: "#1e293b",
-                  backgroundStyle: "gradient",
-                  borderRadius: 16,
-                })}
-                className="h-auto py-3 justify-start"
-              >
-                <div className="w-4 h-4 rounded-full bg-gradient-to-r from-indigo-500 to-pink-500 mr-2" />
-                Gradient
-              </Button>
+              {FORM_PRESETS.map((preset) => (
+                <Button key={preset.name} variant="outline" onClick={() => updateStyle(preset.style)} className="h-auto py-3 justify-start">
+                  <span className="w-4 h-4 rounded-full mr-2" style={{ background: preset.swatch }} />
+                  {preset.name}
+                </Button>
+              ))}
             </div>
           </div>
         </TabsContent>

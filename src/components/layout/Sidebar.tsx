@@ -31,6 +31,7 @@ import {
   FileText,
 } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
+import { MAX_FORMS, MAX_SUBSCRIBERS } from "@/lib/site";
 
 const navItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
@@ -128,15 +129,15 @@ function SidebarContent({ collapsed, onCollapse, onNavigate }: {
         })}
       </nav>
 
-      {/* Pro Badge */}
+      {/* What an account can hold */}
       {!collapsed && (
         <div className="mx-3 mb-4 p-4 rounded-xl bg-gradient-to-br from-primary/10 to-purple-500/10 border border-primary/20">
           <div className="flex items-center gap-2 text-primary mb-2">
             <Zap className="h-4 w-4" />
-            <span className="text-sm font-medium">Free Forever</span>
+            <span className="text-sm font-medium">Free plan</span>
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
-            Unlimited forms and responses. No hidden fees.
+            Up to {MAX_FORMS} forms and {MAX_SUBSCRIBERS.toLocaleString("en")} subscribers.
           </p>
         </div>
       )}
@@ -183,7 +184,7 @@ function SidebarContent({ collapsed, onCollapse, onNavigate }: {
               <User className="mr-2 h-4 w-4" />
               Settings
             </DropdownMenuItem>
-            <DropdownMenuItem className="text-muted-foreground focus:text-foreground focus:bg-muted">
+            <DropdownMenuItem onClick={() => { navigate("/contact"); onNavigate?.(); }} className="text-muted-foreground focus:text-foreground focus:bg-muted">
               <HelpCircle className="mr-2 h-4 w-4" />
               Help
             </DropdownMenuItem>

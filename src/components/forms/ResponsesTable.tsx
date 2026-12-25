@@ -34,14 +34,19 @@ const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&").replace(/\*/
 
 const message = (error: unknown) => (error as { message?: string } | null)?.message ?? "Please try again.";
 
+/** "Which size? M", "Name: Ann" */
+const labelled = ({ label, value }: { label: string; value: string }) => `${label}${/[?:؟？：]\s*$/.test(label) ? "" : ":"} ${value}`;
+
 interface Props {
   /** Only the responses to this form. Without it: all forms, with a filter. */
   formId?: string;
   /** The form's current questions, for responses stored without their own. */
   fields?: FormField[];
+  /** Change it to load again, keeping the search and the page. */
+  refresh?: number;
 }
 
-export function ResponsesTable({ formId, fields }: Props) {
+export function ResponsesTable({ formId, fields, refresh }: Props) {
   const { user } = useAuth();
   const { toast } = useToast();
   const [rows, setRows] = useState<Submission[]>([]);
@@ -118,7 +123,7 @@ export function ResponsesTable({ formId, fields }: Props) {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, refresh]);
 
   const answersOf = (s: Submission) => readAnswers(s, fields);
 
@@ -154,7 +159,7 @@ export function ResponsesTable({ formId, fields }: Props) {
       s.form_name ?? "",
       answersOf(s)
         .filter((a) => a.value)
-        .map((a) => `${a.label}: ${a.value}`)
+        .map((a) => labelled(a))
         .join("\n"),
     ]);
     // The PDF library's built-in font has Western European letters only and prints the rest as garbage.
@@ -280,7 +285,7 @@ export function ResponsesTable({ formId, fields }: Props) {
                   {rows.map((s) => {
                     const answers = answersOf(s);
                     const email = findEmail(answers);
-                    const summary = answers.filter((a) => a.value && a.value !== email).map((a) => `${a.label}: ${a.value}`);
+                    const summary = answers.filter((a) => a.value && a.value !== email).map((a) => labelled(a));
                     return (
                       <TableRow key={s.id}>
                         <TableCell className="whitespace-nowrap text-muted-foreground">

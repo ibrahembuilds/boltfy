@@ -3,8 +3,10 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { SEO } from "@/components/layout/SEO";
+import { isEmailAddress } from "@/lib/emailAddress";
 import { useAuth } from "@/contexts/AuthContext";
 import { Loader2, Mail, Lock, User, Check, ArrowLeft, Sparkles } from "lucide-react";
 
@@ -48,8 +50,7 @@ export default function Signup() {
             return;
         }
 
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(formData.email)) {
+        if (!isEmailAddress(formData.email.trim())) {
             toast({
                 title: "Invalid email",
                 description: "Please enter a valid email",
@@ -78,7 +79,7 @@ export default function Signup() {
 
         setIsLoading(true);
 
-        const { error } = await signUp(formData.email, formData.password, formData.name);
+        const { error, needsConfirmation } = await signUp(formData.email.trim(), formData.password, formData.name.trim());
 
         if (error) {
             toast({
@@ -92,7 +93,7 @@ export default function Signup() {
 
         toast({
             title: "Account created",
-            description: "Check your email to verify your account",
+            description: needsConfirmation ? "Open the link in the email we sent you, then sign in." : undefined,
         });
 
         navigate("/login");
@@ -113,6 +114,7 @@ export default function Signup() {
 
     return (
         <div className="min-h-screen bg-background flex items-center justify-center p-4 relative overflow-hidden transition-colors duration-500">
+            <SEO title="Create your account" />
             {/* Background effects */}
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
                 <div
@@ -151,9 +153,9 @@ export default function Signup() {
                         />
                     </Link>
                     <div>
-                        <CardTitle className="text-2xl font-bold text-foreground">
+                        <h1 className="text-2xl font-bold leading-none tracking-tight text-foreground">
                             Create your account
-                        </CardTitle>
+                        </h1>
                         <CardDescription className="mt-2 text-muted-foreground">
                             Start building beautiful forms for free
                         </CardDescription>

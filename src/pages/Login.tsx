@@ -1,15 +1,17 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
+import { SEO } from "@/components/layout/SEO";
+import { isEmailAddress } from "@/lib/emailAddress";
 import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/integrations/supabase/client";
 import { Loader2, Mail, Lock, ArrowLeft } from "lucide-react";
 
 export default function Login() {
-    const navigate = useNavigate();
     const { toast } = useToast();
     const { signIn, signInWithGoogle } = useAuth();
     const [isGoogleLoading, setIsGoogleLoading] = useState(false);
@@ -18,6 +20,34 @@ export default function Login() {
         email: "",
         password: "",
     });
+    const [notice, setNotice] = useState("");
+    const [unconfirmed, setUnconfirmed] = useState("");
+
+    // A link from an email that is used up or too old comes back here with the reason behind the "#".
+    useEffect(() => {
+        const params = new URLSearchParams(window.location.hash.slice(1) || window.location.search);
+        if (!params.get("error") && !params.get("error_code")) return;
+        setNotice(
+            params.get("error_code") === "otp_expired"
+                ? "That link has expired or was already used. Sign in; if your address still needs confirming, we can send a new link."
+                : params.get("error_description") || "Signing in did not work. Please try again.",
+        );
+        window.history.replaceState(window.history.state, "", window.location.pathname);
+    }, []);
+
+    const resendConfirmation = async () => {
+        const { error } = await supabase.auth.resend({
+            type: "signup",
+            email: unconfirmed,
+            options: { emailRedirectTo: `${window.location.origin}/login` },
+        });
+        if (error) {
+            toast({ title: "Could not send the email", description: error.message, variant: "destructive" });
+            return;
+        }
+        setUnconfirmed("");
+        setNotice(`We sent a new confirmation link to ${unconfirmed}.`);
+    };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -31,8 +61,7 @@ export default function Login() {
             return;
         }
 
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(formData.email)) {
+        if (!isEmailAddress(formData.email.trim())) {
             toast({
                 title: "Invalid email",
                 description: "Please enter a valid email address",
@@ -43,9 +72,15 @@ export default function Login() {
 
         setIsLoading(true);
 
-        const { error } = await signIn(formData.email, formData.password);
+        const { error } = await signIn(formData.email.trim(), formData.password);
 
         if (error) {
+            if (/not confirmed/i.test(error.message)) {
+                setNotice("");
+                setUnconfirmed(formData.email.trim());
+                setIsLoading(false);
+                return;
+            }
             toast({
                 title: "Sign in failed",
                 description: error.message || "Check your email and password",
@@ -59,8 +94,7 @@ export default function Login() {
             title: "Welcome back",
             description: "Successfully signed in",
         });
-
-        navigate("/dashboard");
+        // AuthRoute moves on to the page that asked for a sign-in, or the dashboard.
     };
 
     const handleGoogleSignIn = async () => {
@@ -78,6 +112,7 @@ export default function Login() {
 
     return (
         <div className="min-h-screen bg-background flex items-center justify-center p-4 relative overflow-hidden transition-colors duration-500">
+            <SEO title="Sign in" />
             {/* Background effects */}
             <div className="absolute inset-0 overflow-hidden pointer-events-none">
                 <div
@@ -116,9 +151,9 @@ export default function Login() {
                         />
                     </Link>
                     <div>
-                        <CardTitle className="text-2xl font-bold text-foreground">
+                        <h1 className="text-2xl font-bold leading-none tracking-tight text-foreground">
                             Welcome back
-                        </CardTitle>
+                        </h1>
                         <CardDescription className="mt-2 text-muted-foreground">
                             Sign in to continue building forms
                         </CardDescription>
@@ -127,6 +162,17 @@ export default function Login() {
 
                 <form onSubmit={handleSubmit}>
                     <CardContent className="space-y-4">
+                        {notice && (
+                            <p role="status" className="rounded-lg border border-border bg-muted p-3 text-sm text-foreground">{notice}</p>
+                        )}
+                        {unconfirmed && (
+                            <div role="alert" className="rounded-lg border border-border bg-muted p-3 text-sm text-foreground">
+                                Your email address is not confirmed yet. Open the link in the email we sent to {unconfirmed}.{" "}
+                                <button type="button" className="font-medium text-primary underline" onClick={resendConfirmation}>
+                                    Send it again
+                                </button>
+                            </div>
+                        )}
                         <div className="space-y-2">
                             <Label htmlFor="email" className="text-foreground/80">Email</Label>
                             <div className="relative">

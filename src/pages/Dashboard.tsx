@@ -168,7 +168,7 @@ export default function Dashboard() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => navigate("/forms")}
+                onClick={() => navigate("/forms?tab=responses")}
                 className="text-muted-foreground hover:text-foreground"
               >
                 View All
@@ -213,7 +213,12 @@ export default function Dashboard() {
                           </p>
                         </div>
                       </div>
-                      <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-muted-foreground hover:text-foreground"
+                        onClick={() => navigate("/forms?tab=responses")}
+                      >
                         View
                       </Button>
                     </div>

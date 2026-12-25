@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
-import { Mail, Heart } from "lucide-react";
+import { Mail } from "lucide-react";
 import { BrandLogo } from "./BrandLogo";
+import { SUPPORT_EMAIL } from "@/lib/site";
 
 export const Footer = () => {
     return (
@@ -13,15 +14,14 @@ export const Footer = () => {
                             <BrandLogo size="md" />
                         </Link>
                         <p className="text-muted-foreground text-sm max-w-xs leading-relaxed">
-                            Build beautiful forms and collect responses with ease.
-                            Free forever, no credit card required.
+                            Forms, subscribers and newsletters in one place.
                         </p>
                         <a
-                            href="mailto:support@boltfy.io"
+                            href={`mailto:${SUPPORT_EMAIL}`}
                             className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-primary transition-colors"
                         >
                             <Mail className="h-4 w-4" />
-                            support@boltfy.io
+                            {SUPPORT_EMAIL}
                         </a>
                     </div>
 
@@ -30,14 +30,14 @@ export const Footer = () => {
                         <h4 className="text-sm font-semibold text-foreground">Product</h4>
                         <ul className="space-y-3">
                             <li>
-                                <a href="/#features" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                                <Link to="/#features" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
                                     Features
-                                </a>
+                                </Link>
                             </li>
                             <li>
-                                <a href="/#how-it-works" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                                    How It Works
-                                </a>
+                                <Link to="/#demo" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+                                    Try it
+                                </Link>
                             </li>
                             <li>
                                 <Link to="/blog" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
@@ -58,7 +58,7 @@ export const Footer = () => {
                             </li>
                             <li>
                                 <a
-                                    href="mailto:support@boltfy.io"
+                                    href={`mailto:${SUPPORT_EMAIL}`}
                                     className="text-sm text-muted-foreground hover:text-foreground transition-colors"
                                 >
                                     Support
@@ -90,9 +90,6 @@ export const Footer = () => {
                     <p className="text-sm text-muted-foreground text-center sm:text-left">
                         © {new Date().getFullYear()} Boltfy. All rights reserved.
                     </p>
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        Made with <Heart className="h-3 w-3 text-red-500 fill-red-500" /> by Boltfy Team
-                    </div>
                 </div>
             </div>
         </footer>

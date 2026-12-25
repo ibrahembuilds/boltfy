@@ -25,6 +25,8 @@ interface Props {
   /** Extra inputs inside the <form> (honeypot). */
   children?: ReactNode;
   containerStyle?: CSSProperties;
+  /** 1 on a page of its own, lower where the form is part of another page. */
+  headingLevel?: 1 | 2 | 3;
 }
 
 /** What the browser can fill in for the visitor. */
@@ -36,7 +38,8 @@ function autoComplete(field: FormField): string | undefined {
 }
 
 /** The form as visitors see it. The editor's preview uses the same component, so what you design is what they get. */
-export function FormView({ name, description, fields, style, values, errors = {}, onChange, onSubmit, submitting, onSelect, children, containerStyle }: Props) {
+export function FormView({ name, description, fields, style, values, errors = {}, onChange, onSubmit, submitting, onSelect, children, containerStyle, headingLevel = 1 }: Props) {
+  const Heading = `h${headingLevel}` as const;
   useFormFonts(style.fontFamily);
 
   const selectable = (part: string, className = "") =>
@@ -153,9 +156,9 @@ export function FormView({ name, description, fields, style, values, errors = {}
       )}
 
       <div {...selectable("settings", "mb-8")} style={{ textAlign: style.titleAlignment }}>
-        <h1 className="font-bold mb-2 leading-tight break-words" style={{ color: style.textColor, fontSize: `${style.titleFontSize}px` }}>
+        <Heading className="font-bold mb-2 leading-tight break-words" style={{ color: style.textColor, fontSize: `${style.titleFontSize}px` }}>
           {name}
-        </h1>
+        </Heading>
         {description && (
           <p className="opacity-75 whitespace-pre-line break-words" style={{ color: style.textColor, fontSize: `${style.labelFontSize + 2}px` }}>
             {description}

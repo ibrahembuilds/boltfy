@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanOptions, contrast, findName, formInput, formProblems, defaultFormStyle, readableOn, readFields, readStyle, type FormField } from "./formStyle";
+import { cleanOptions, colorProblems, contrast, FORM_PRESETS, findName, formInput, formProblems, defaultFormStyle, readableOn, readFields, readStyle, type FormField } from "./formStyle";
 
 const f = (id: string, type: FormField["type"], label: string, more: Partial<FormField> = {}): FormField => ({ id, type, label, required: false, ...more });
 
@@ -55,5 +55,22 @@ describe("findName", () => {
   it("falls back to the only text question, and otherwise says nothing", () => {
     expect(findName([f("x", "text", "الاسم"), f("e", "email", "Email")], { x: "ليلى" })).toBe("ليلى");
     expect(findName([f("a", "text", "Job"), f("b", "text", "City")], { a: "Plumber", b: "Oslo" })).toBe("");
+  });
+});
+
+describe("colorProblems", () => {
+  it("is quiet about the default look and every preset", () => {
+    expect(colorProblems(defaultFormStyle)).toEqual([]);
+    for (const preset of FORM_PRESETS) expect([preset.name, colorProblems({ ...defaultFormStyle, ...preset.style })]).toEqual([preset.name, []]);
+  });
+  it("every preset sets the same colors, so switching leaves nothing behind", () => {
+    for (const { style } of FORM_PRESETS) {
+      expect(Object.keys(style)).toEqual(expect.arrayContaining(["primaryColor", "buttonTextColor", "backgroundColor", "inputBackground", "borderColor", "textColor", "backgroundStyle", "borderRadius"]));
+    }
+  });
+  it("warns about text and button labels nobody can read", () => {
+    expect(colorProblems({ ...defaultFormStyle, textColor: "#eeeeee" })[0]).toMatch(/text is hard to read/);
+    expect(colorProblems({ ...defaultFormStyle, primaryColor: "#fde047" })[0]).toMatch(/button's label/);
+    expect(colorProblems({ ...defaultFormStyle, primaryColor: "#fde047", buttonStyle: "outline" })).toEqual([]);
   });
 });

@@ -262,13 +262,12 @@ export function logSecurityEvent(event: {
     type: 'login_attempt' | 'login_success' | 'login_failure' | 'suspicious_activity' | 'rate_limit';
     details?: Record<string, unknown>;
 }): void {
-    const logEntry = {
+    // Only while developing. The live site used to print email addresses and the
+    // full address of the page (with sign-in tokens in it) to every visitor's console.
+    if (!import.meta.env.DEV) return;
+    console.log('[Security Event]', {
         timestamp: new Date().toISOString(),
         ...event,
-        userAgent: navigator.userAgent,
-        url: window.location.href,
-    };
-
-    // In production, send to security monitoring service
-    console.log('[Security Event]', logEntry);
+        path: window.location.pathname,
+    });
 }
